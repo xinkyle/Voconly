@@ -11,7 +11,10 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    System::DataExchange::{GetClipboardSequenceNumber, GetOpenClipboardWindow},
+    System::{
+        DataExchange::{GetClipboardSequenceNumber, GetOpenClipboardWindow},
+        Threading::{AttachThreadInput, GetCurrentThreadId},
+    },
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, IsWindowEnabled},
         WindowsAndMessaging::*,
@@ -63,6 +66,9 @@ impl InputTarget {
     fn hwnd(self) -> HWND {
         HWND(self.focus as *mut _)
     }
+    fn foreground_hwnd(self) -> HWND {
+        HWND(self.foreground as *mut _)
+    }
     fn unchanged(self) -> bool {
         Self::capture().ok() == Some(self)
     }
@@ -70,6 +76,90 @@ impl InputTarget {
         let mut buffer = [0u16; 128];
         let count = unsafe { GetClassNameW(self.hwnd(), &mut buffer) };
         String::from_utf16_lossy(&buffer[..count as usize])
+    }
+
+    /// 目标窗口是否仍然存在。窗口可能在说话期间被关闭。
+    pub fn is_valid(self) -> bool {
+        unsafe { IsWindow(self.foreground_hwnd()).as_bool() }
+    }
+
+    /// 把该窗口带回前台。
+    ///
+    /// Windows 的 SetForegroundWindow 有前台锁：后台进程直接调用通常被静默忽略。
+    /// 标准解法是先把当前线程附加到「当前前台线程」和「目标窗口线程」，共享其输入状态，
+    /// 再设置前台窗口，最后解除附加。这样成功率才够高。
+    pub fn activate(self) -> bool {
+        unsafe {
+            let target = self.foreground_hwnd();
+            if target.0.is_null() || !IsWindow(target).as_bool() {
+                return false;
+            }
+            // 已经是前台，无需操作
+            if GetForegroundWindow() == target {
+                return self.hwnd_is_current_focus();
+            }
+
+            let current_thread = GetCurrentThreadId();
+            let foreground = GetForegroundWindow();
+            let fg_thread = GetWindowThreadProcessId(foreground, None);
+            let target_thread = GetWindowThreadProcessId(target, None);
+
+            let attached_fg = fg_thread != current_thread
+                && fg_thread != 0
+                && AttachThreadInput(current_thread, fg_thread, true).as_bool();
+            let attached_target = target_thread != current_thread
+                && target_thread != fg_thread
+                && target_thread != 0
+                && AttachThreadInput(current_thread, target_thread, true).as_bool();
+
+            if IsIconic(target).as_bool() {
+                let _ = ShowWindow(target, SW_RESTORE);
+            }
+            let _ = ShowWindow(target, SW_SHOW);
+            let _ = BringWindowToTop(target);
+            let _ = SetForegroundWindow(target);
+
+            if attached_target {
+                let _ = AttachThreadInput(current_thread, target_thread, false);
+            }
+            if attached_fg {
+                let _ = AttachThreadInput(current_thread, fg_thread, false);
+            }
+
+            // 让焦点切换稳定下来再检查
+            thread::sleep(Duration::from_millis(30));
+            GetForegroundWindow() == target
+        }
+    }
+
+    /// 当前焦点控件是否仍在目标窗口内（不要求精确到同一个控件）
+    fn hwnd_is_current_focus(self) -> bool {
+        unsafe {
+            let thread = GetWindowThreadProcessId(self.foreground_hwnd(), None);
+            let mut gui = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(thread, &mut gui).is_err() || gui.hwndFocus.0.is_null() {
+                return false;
+            }
+            GetAncestor(gui.hwndFocus, GA_ROOT) == self.foreground_hwnd()
+        }
+    }
+
+    /// 供日志使用
+    pub fn describe(&self) -> String {
+        format!("pid={} fg={} focus={}", self.process, self.foreground, self.focus)
+    }
+
+    /// 是否属于本应用自己的窗口（悬浮面板/主窗口），不应作为「切回」目标
+    pub fn is_own_process(&self) -> bool {
+        self.process == std::process::id()
+    }
+
+    /// 是否与另一个目标指向同一个顶层窗口（忽略焦点控件的差异）
+    pub fn same_window(&self, other: &Self) -> bool {
+        self.foreground == other.foreground && self.process == other.process
     }
 }
 
