@@ -368,6 +368,33 @@ function App() {
     };
   }, []);
 
+  // 【由口语决定标点】监听托盘菜单快捷切换：同步内存 config，使下一次转录立即生效
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<boolean>('spoken-punctuation-changed', (event) => {
+        const enabled = event.payload === true;
+        log.info(`[Tray] 口语标点输入已切换: ${enabled}`);
+        // Rust 端已持久化，这里只更新内存状态；设置页会随 config 变化同步开关
+        setConfig(prev => (prev ? { ...prev, spokenPunctuation: enabled } : prev));
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn(); // 如果已 unmount，立即取消监听
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+    };
+  }, []);
+
   // Listen for accessibility permission denied (paste failed on macOS)
   useEffect(() => {
     const handleAccessibilityDenied = () => {

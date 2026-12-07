@@ -459,6 +459,8 @@ export async function loadConfigWithNotice(): Promise<LoadConfigResult> {
 export async function saveConfig(config: AppConfig): Promise<void> {
   const rustConfig = convertConfigToRust(config);
   await invoke('save_config', { config: rustConfig });
+  // 【由口语决定标点】同步托盘菜单勾选状态，避免设置页与托盘显示不一致
+  await invoke('sync_spoken_punctuation_menu', { enabled: config.spokenPunctuation === true });
 }
 
 export async function getModelStoragePath(): Promise<string> {
