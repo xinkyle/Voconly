@@ -9,6 +9,17 @@ const log = createLogger('Shortcut');
 // 双击检测时间窗口 (ms)
 const DOUBLE_TAP_WINDOW_MS = 300;
 
+// 所有修饰键（无论是否配置为快捷键），用于判断单键快捷键是否被修饰键伴随。
+// 例如 Shift + · 输出 ~，属于组合输入，不应触发 · 的单键快捷键。
+const ALL_MODIFIER_KEYS = new Set([
+  'LeftCtrl', 'RightCtrl',
+  'LeftShift', 'RightShift',
+  'LeftAlt', 'RightAlt',
+  'LeftWindows', 'RightWindows',
+  'LeftOption', 'RightOption',
+  'LeftCmd', 'RightCmd',
+]);
+
 interface UseShortcutOptions {
   onShortcutTriggered?: (sceneId: string, skipLlm: boolean) => void;
   /** 当前是否正在录音（用于双击检测逻辑） */
@@ -199,6 +210,10 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 按键状态机
   const pressedKeysRef = useRef<Set<string>>(new Set());
 
+  // 独立的修饰键状态：即使修饰键本身没有配置成快捷键也要记录，
+  // 用于区分单键快捷键与 Shift + · 这类组合输入
+  const pressedModifiersRef = useRef<Set<string>>(new Set());
+
   // 【修复】相关键集合：只记录出现在用户配置的快捷键中的键
   // 这样可以避免记录无关的按键（如 Win+D 中的 Win 和 D），防止系统快捷键干扰
   const relevantKeysRef = useRef<Set<string>>(new Set());
@@ -302,11 +317,29 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 清空按键状态（焦点丢失时调用）
   const clearKeyPressedState = useCallback(() => {
     pressedKeysRef.current.clear();
+    pressedModifiersRef.current.clear();
     log.debug('按键状态已清空（焦点丢失或窗口隐藏）');
+  }, []);
+
+  // 单键快捷键不应在带有其它修饰键时触发：
+  // 例如 Shift + · 用于输入 ~，不能当成单独按下 ·
+  const hasExtraModifierPressed = useCallback((shortcut: string): boolean => {
+    const keys = parseShortcutKeys(shortcut);
+    if (keys.length !== 1) return false;
+    const extras = Array.from(pressedModifiersRef.current).filter(m => m !== keys[0]);
+    if (extras.length > 0) {
+      log.debug(`[修饰键检查] 单键快捷键 ${shortcut} 伴随 ${extras.join('+')}，忽略`);
+    }
+    return extras.length > 0;
   }, []);
 
   // 处理快捷键匹配
   const handleShortcutMatch = useCallback((sceneId: string, shortcut: string) => {
+    // 单键快捷键带修饰键时不触发（如 Shift + · 输入 ~）
+    if (hasExtraModifierPressed(shortcut)) {
+      return;
+    }
+
     const now = Date.now();
     const pressedKeys = pressedKeysRef.current;
     const expectedKeys = parseShortcutKeys(shortcut);
@@ -378,7 +411,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     }, DOUBLE_TAP_WINDOW_MS);
 
     pendingTriggerRef.current.set(sceneId, { timestamp: now, timerId });
-  }, [triggerShortcut]);
+  }, [triggerShortcut, hasExtraModifierPressed]);
 
   // 检查是否匹配已注册的快捷键，并返回是否匹配
   const checkShortcutMatchAndBlock = useCallback((): boolean => {
@@ -400,6 +433,11 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       // 这样可以区分 RightAlt 和 RightAlt+. 等组合键
       if (pressedCount !== keys.length) {
         log.debug(`快捷键 ${shortcut} 不精确匹配: 按下 ${pressedCount} 个键 (${Array.from(pressedKeys).join('+')})，快捷键需要 ${keys.length} 个`);
+        continue;
+      }
+
+      // 单键快捷键：有其它修饰键按下时不匹配（Shift + · 是输入 ~，不是快捷键）
+      if (hasExtraModifierPressed(shortcut)) {
         continue;
       }
 
@@ -430,7 +468,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       return true;
     }
     return false;
-  }, [handleShortcutMatch, isPrefixOfOtherShortcut, cancelPendingSingleKey]);
+  }, [handleShortcutMatch, isPrefixOfOtherShortcut, cancelPendingSingleKey, hasExtraModifierPressed]);
 
   // 检查是否匹配已注册的快捷键
   const checkShortcutMatch = useCallback(() => {
@@ -452,6 +490,11 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       // 这样可以区分 RightAlt 和 RightAlt+. 等组合键
       if (pressedCount !== keys.length) {
         log.debug(`快捷键 ${shortcut} 不精确匹配: 按下 ${pressedCount} 个键 (${Array.from(pressedKeys).join('+')})，快捷键需要 ${keys.length} 个`);
+        continue;
+      }
+
+      // 单键快捷键：有其它修饰键按下时不匹配（Shift + · 是输入 ~，不是快捷键）
+      if (hasExtraModifierPressed(shortcut)) {
         continue;
       }
 
@@ -481,7 +524,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       handleShortcutMatch(sceneId, shortcut);
       return;
     }
-  }, [handleShortcutMatch, isPrefixOfOtherShortcut, cancelPendingSingleKey]);
+  }, [handleShortcutMatch, isPrefixOfOtherShortcut, cancelPendingSingleKey, hasExtraModifierPressed]);
 
   // 处理键盘事件
   const handleKeyEvent = useCallback((payload: KeyEventPayload) => {
@@ -505,6 +548,20 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     }
 
     log.debug(`键盘事件: ${keyName} (${eventType})`);
+
+    // 独立记录所有修饰键状态（即使它本身不是已配置的快捷键）
+    // 这样 pressedKeys 仍能只保留相关键，但单键快捷键可以识别 Shift + · 这类组合输入
+    if (ALL_MODIFIER_KEYS.has(keyName)) {
+      if (eventType === 'down') {
+        pressedModifiersRef.current.add(keyName);
+        // 新修饰键按下，取消待定的单键触发（给组合键让路）
+        if (pendingSingleKeyRef.current) {
+          cancelPendingSingleKey();
+        }
+      } else if (eventType === 'up') {
+        pressedModifiersRef.current.delete(keyName);
+      }
+    }
 
     if (eventType === 'down') {
       // 【修复】只记录相关键：出现在用户配置的快捷键中的键
@@ -728,6 +785,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       // 暂停：立即暂停，清空按键状态
       isPausedRef.current = true;
       pressedKeysRef.current.clear();
+      pressedModifiersRef.current.clear();
       cancelPendingSingleKey();
       pendingTriggerRef.current.forEach(entry => {
         if (entry.timerId !== null) clearTimeout(entry.timerId);
@@ -740,6 +798,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       pauseResumeTimerRef.current = setTimeout(() => {
         isPausedRef.current = false;
         pressedKeysRef.current.clear();
+        pressedModifiersRef.current.clear();
         void updateBlockRule();
         log.debug('快捷键监听已恢复');
       }, 300);
@@ -787,6 +846,14 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       }
 
       log.debug(`[DOM Keydown] 📥 收到键盘事件: ${keyName}`);
+
+      // 与 keyhook 路径一致：独立记录修饰键状态
+      if (ALL_MODIFIER_KEYS.has(keyName)) {
+        pressedModifiersRef.current.add(keyName);
+        if (pendingSingleKeyRef.current) {
+          cancelPendingSingleKey();
+        }
+      }
 
       // 检查是否是修饰键（包含 macOS 的 Option 和 Cmd）
       const isModifierKey = ['LeftAlt', 'RightAlt', 'LeftCtrl', 'RightCtrl', 'LeftShift', 'RightShift', 'LeftWindows', 'RightWindows', 'LeftOption', 'RightOption', 'LeftCmd', 'RightCmd'].includes(keyName);
@@ -841,6 +908,9 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       // 更新按键状态
       pressedKeysRef.current.delete(keyName);
+      if (ALL_MODIFIER_KEYS.has(keyName)) {
+        pressedModifiersRef.current.delete(keyName);
+      }
     };
 
     // 添加事件监听
