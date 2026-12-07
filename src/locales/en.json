@@ -72,7 +72,9 @@
       "outputScript": "Chinese Output Script",
       "outputScriptDesc": "Transcription results output in Simplified Chinese by default, switch to Traditional Chinese if needed",
       "outputScriptZhCN": "Simplified Chinese",
-      "outputScriptZhTW": "Traditional Chinese"
+      "outputScriptZhTW": "Traditional Chinese",
+      "spokenPunctuation": "Punctuation from speech only",
+      "spokenPunctuationDesc": "Raw transcript only: insert punctuation only when you say words like \"comma\" or \"period\"; all other punctuation and spaces are removed. Has no effect whenever AI polishing is involved."
     },
     "prompt": {
       "title": "Scene Prompt Management",

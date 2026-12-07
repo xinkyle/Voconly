@@ -169,6 +169,8 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 由用户口语决定标点：只保留口述的标点词，移除自动标点与空格；开启时跳过 LLM 润色（默认 false） */
+  spokenPunctuation?: boolean;
 }
 
 // 麦克风设备
