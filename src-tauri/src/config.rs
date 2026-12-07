@@ -522,6 +522,15 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 用户自定义用户数据目录路径（绝对路径）
+    /// 为空时使用默认目录 %LOCALAPPDATA%\Voconly\User Data
+    /// 实际路径由 paths::user_data_dir() 读取引导文件解析，此字段仅作为配置记录
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_user_data_dir: Option<String>,
+    /// 用户自定义模型目录（绝对路径，已包含 models 子目录）
+    /// 为空时使用默认目录：exe 同级的 models（便携版即安装目录）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_models_dir: Option<String>,
 }
 
 /// 默认输出文字脚本
@@ -616,6 +625,8 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            custom_user_data_dir: None, // 默认使用默认用户数据目录
+            custom_models_dir: None,    // 默认使用 exe 同级的 models 目录
         }
     }
 }
@@ -623,6 +634,120 @@ impl Default for AppConfig {
 /// Get the config file path
 pub fn get_config_path() -> Result<PathBuf, String> {
     config_file_path()
+}
+
+/// 解析配置中的自定义用户数据目录（无副作用，供 paths.rs 调用）
+/// 仅当 custom_user_data_dir 为有效绝对路径且目录存在时返回 Some
+///
+/// ⚠️ 必须读**默认目录**下的引导配置，不能走 config_file_path()：
+/// 后者依赖 user_data_dir()，会反过来调用本函数造成无限递归（启动栈溢出）。
+pub fn resolve_config_user_data_dir() -> Option<PathBuf> {
+    let config_path = crate::paths::bootstrap_config_file_path().ok()?;
+    if !config_path.exists() {
+        return None;
+    }
+    let content = fs::read_to_string(&config_path).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let custom = config.get("customUserDataDir")?.as_str()?.trim().to_string();
+    if custom.is_empty() {
+        return None;
+    }
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(custom));
+    if path.is_absolute() && path.is_dir() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 应用「下次启动生效」的待定模型目录
+///
+/// 启动最早期调用一次（早于模型扫描）：把配置里的 pendingModelsDir
+/// 提升为 customModelsDir 并清空 pending。
+pub fn apply_pending_models_dir() {
+    let Ok(config_path) = config_file_path() else {
+        return;
+    };
+    let Ok(content) = fs::read_to_string(&config_path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return;
+    };
+
+    let pending = value
+        .get("pendingModelsDir")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
+    let Some(pending) = pending else { return };
+    if pending.is_empty() {
+        return;
+    }
+
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(&pending));
+    if path.is_absolute() && path.is_dir() {
+        value["customModelsDir"] = serde_json::json!(path.to_string_lossy().to_string());
+    }
+    value["pendingModelsDir"] = serde_json::Value::Null;
+
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        if let Err(e) = fs::write(&config_path, text) {
+            eprintln!("[apply_pending_models_dir] write failed: {}", e);
+        }
+    }
+}
+
+/// 配置中记录的模型目录（已规范化，仅供启动时设置覆盖）
+pub fn resolve_config_models_dir(config: &AppConfig) -> Option<PathBuf> {
+    let raw = config.custom_models_dir.as_ref()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(raw));
+    if path.is_absolute() && path.is_dir() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 应用「下次启动生效」的待定用户数据目录
+///
+/// 启动最早期调用一次（必须早于日志/配置/模型路径解析）：
+/// bootstrap 配置里若有 pendingUserDataDir，就把它提升为 customUserDataDir 并清空 pending。
+pub fn apply_pending_user_data_dir() {
+    let Ok(bootstrap) = crate::paths::bootstrap_config_file_path() else {
+        return;
+    };
+    let Ok(content) = fs::read_to_string(&bootstrap) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return;
+    };
+
+    let pending = value
+        .get("pendingUserDataDir")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
+    let Some(pending) = pending else { return };
+    if pending.is_empty() {
+        return;
+    }
+
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(&pending));
+    if path.is_absolute() && path.is_dir() {
+        value["customUserDataDir"] = serde_json::json!(path.to_string_lossy().to_string());
+    }
+    value["pendingUserDataDir"] = serde_json::Value::Null;
+
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        if let Err(e) = fs::write(&bootstrap, text) {
+            eprintln!("[apply_pending_user_data_dir] write failed: {}", e);
+        }
+    }
 }
 
 /// 配置加载结果
