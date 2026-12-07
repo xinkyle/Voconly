@@ -107,6 +107,8 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 录音交互方式：'tap' 按一下开始/再按一下结束；'hold' 按住说话，松开停止并显示文字
+  interactionMode?: string;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -274,6 +276,8 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    // 录音交互方式
+    interactionMode: rust.interactionMode === 'hold' ? 'hold' : 'tap',
   };
 }
 
@@ -324,6 +328,8 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    // 录音交互方式
+    interactionMode: config.interactionMode ?? 'tap',
   };
 }
 
