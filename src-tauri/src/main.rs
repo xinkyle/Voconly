@@ -1311,6 +1311,8 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
     // Create new menu with scenes
     let show_item = MenuItem::with_id(&app, "show", "显示主窗口", true, None::<&str>)
         .map_err(|e| format!("Failed to create show menu item: {}", e))?;
+    let settings_item = MenuItem::with_id(&app, "settings", "设置", true, None::<&str>)
+        .map_err(|e| format!("Failed to create settings menu item: {}", e))?;
     let hide_item = MenuItem::with_id(&app, "hide", "隐藏窗口", true, None::<&str>)
         .map_err(|e| format!("Failed to create hide menu item: {}", e))?;
     let quit_item = MenuItem::with_id(&app, "quit", "退出", true, None::<&str>)
@@ -1329,10 +1331,13 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
         )
         .map_err(|e| format!("Failed to create scene submenu: {}", e))?;
 
-        Menu::with_items(&app, &[&show_item, &hide_item, &scene_submenu, &quit_item])
-            .map_err(|e| format!("Failed to create menu: {}", e))?
+        Menu::with_items(
+            &app,
+            &[&show_item, &settings_item, &hide_item, &scene_submenu, &quit_item],
+        )
+        .map_err(|e| format!("Failed to create menu: {}", e))?
     } else {
-        Menu::with_items(&app, &[&show_item, &hide_item, &quit_item])
+        Menu::with_items(&app, &[&show_item, &settings_item, &hide_item, &quit_item])
             .map_err(|e| format!("Failed to create menu: {}", e))?
     };
 
@@ -2603,6 +2608,20 @@ fn main() {
                                 std::thread::sleep(std::time::Duration::from_millis(100));
                                 info!("[Quit] Metal 资源同步完成");
                             }
+
+                            // 显式移除托盘图标：set_visible(false) 会同步发出
+                            // WM_USER_HIDE_TRAYICON -> Shell_NotifyIconW(NIM_DELETE)，
+                            // 再留出时间给 Explorer 处理。否则进程退出后通知区域会残留
+                            // "幽灵图标"，要等鼠标划过才消失
+                            if let Some(state) = app.try_state::<AppState>() {
+                                if let Ok(guard) = state.tray.lock() {
+                                    if let Some(tray) = guard.as_ref() {
+                                        let _ = tray.set_visible(false);
+                                    }
+                                }
+                            }
+                            #[cfg(target_os = "windows")]
+                            std::thread::sleep(std::time::Duration::from_millis(150));
 
                             info!("[Quit] 所有资源清理完成，退出应用");
                             app.exit(0);
