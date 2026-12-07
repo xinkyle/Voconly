@@ -107,6 +107,8 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 由用户口语决定标点输入
+  spokenPunctuation?: boolean;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -274,6 +276,7 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    spokenPunctuation: rust.spokenPunctuation ?? false,
   };
 }
 
@@ -324,6 +327,7 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    spokenPunctuation: config.spokenPunctuation ?? false,
   };
 }
 

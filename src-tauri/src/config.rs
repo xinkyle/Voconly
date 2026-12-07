@@ -522,6 +522,10 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 由用户口语决定标点输入：只保留用户口述的标点词，移除识别引擎自动生成的标点与空格。
+    /// 开启时跳过 LLM 润色（避免 LLM 改写口述词或自行补标点）。默认 false。
+    #[serde(default)]
+    pub spoken_punctuation: bool,
 }
 
 /// 默认输出文字脚本
@@ -616,6 +620,7 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            spoken_punctuation: false, // 默认关闭：沿用现有标点/空格机制
         }
     }
 }

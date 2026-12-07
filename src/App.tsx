@@ -39,6 +39,7 @@ import { processTextForSceneWithProgress } from './services/llm';
 import { preinitAudioCapture, checkMicrophonePermission, requestMicrophonePermission } from './services/audio';
 import { createLogger } from './services/log';
 import { countWords, getSceneNameFromPromptType } from './utils/i18n';
+import { applySpokenPunctuation } from './utils/spokenPunctuation';
 import { checkForUpdates, getUpdateState } from './services/updater';
 import UpdateDialog from './components/UpdateDialog';
 import PermissionModal from './components/PermissionModal';
@@ -1032,7 +1033,9 @@ function App() {
       const llmEnabled = config?.globalModelConfig?.llm?.enabled !== false; // 默认启用
       const currentScene = config?.scenes.find(s => s.id === scene.id);
       const hasPrompt = currentScene?.promptType || currentScene?.customPrompt;
-      const hasLlmProfile = !!(hasGlobalLlm && llmEnabled && hasPrompt);
+      // 「口语决定标点」开启时强制跳过 LLM：避免 LLM 改写口述标点词或自行补标点
+      const spokenPunctuation = config?.spokenPunctuation === true;
+      const hasLlmProfile = !!(hasGlobalLlm && llmEnabled && hasPrompt) && !spokenPunctuation;
       const llmModelId = config?.globalModelConfig?.llm?.model || undefined;
 
       // 获取 skipLlm 标记（双击跳过 LLM）
@@ -1290,8 +1293,9 @@ function App() {
 
       // 如果 LLM 失败或文本过长，先输出原文，药丸保持显示错误状态等待用户确认
       if (llmFailed || llmFailedTextTooLong) {
-        // 输出原文（fallback）
-        const result = await typeTextSafe(recognizedText);
+        // 【口语决定标点】输出前处理文本
+        const finalText = spokenPunctuation ? applySpokenPunctuation(recognizedText) : recognizedText;
+        const result = await typeTextSafe(finalText);
 
         // 历史记录保存
         const currentRecorder = recorderRef.current;
@@ -1299,10 +1303,10 @@ function App() {
         const duration = recordingDurationRef.current || currentRecorder?.lastAudioData?.duration || 0;
         // 重置录音时长
         recordingDurationRef.current = 0;
-        const wordCount = countWords(recognizedText);  // 智能统计：中文按字，英文按词
+        const wordCount = countWords(finalText);  // 智能统计：中文按字，英文按词
         const newRecord = await addHistoryRecord({
           timestamp: Date.now(),
-          content: recognizedText,
+          content: finalText,
           duration: Math.round(duration),
           wordCount,
         });
@@ -1342,9 +1346,12 @@ function App() {
         deliveryResult = await typeTextSafe(llmResult.text);
         // Delivery errors cannot prove nothing was inserted; never retry with raw text.
       } else {
-        // 无 LLM：直接输出预览原文
+        // 无 LLM（含「口语决定标点」模式）：直接输出预览原文
         log.info(`[Segment Transcribe] Delivering preview: ${previewText.length} chars`);
-        deliveryResult = await typeTextSafe(previewText);
+        // 【口语决定标点】输出前处理文本：只保留用户口述的标点，移除自动标点与空格
+        const finalText = spokenPunctuation ? applySpokenPunctuation(previewText) : previewText;
+        if (spokenPunctuation) log.info(`[SpokenPunctuation] "${previewText}" -> "${finalText}"`);
+        deliveryResult = await typeTextSafe(finalText);
       }
 
       // 历史记录保存（根据是否有 LLM 处理决定保存内容）
@@ -1353,7 +1360,9 @@ function App() {
       // 重置录音时长
       recordingDurationRef.current = 0;
       // 如果 LLM 处理成功，保存 LLM 结果；否则保存原始识别文本
-      const historyContent = llmResult.processed && llmResult.text ? llmResult.text : previewText;
+      // 【口语决定标点】保存实际输出的文本，与用户看到的结果一致
+      const rawHistoryContent = llmResult.processed && llmResult.text ? llmResult.text : previewText;
+      const historyContent = spokenPunctuation ? applySpokenPunctuation(rawHistoryContent) : rawHistoryContent;
       const wordCount = countWords(historyContent);  // 智能统计：中文按字，英文按词
       // 如果 LLM 处理成功，保存原始文本用于对比
       const rawContent = llmResult.processed && llmResult.text ? previewText : undefined;
