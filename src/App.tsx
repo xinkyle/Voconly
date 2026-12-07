@@ -359,6 +359,20 @@ function App() {
           fn(); // 如果已 unmount，立即取消监听
         }
       });
+
+      // 【hold 模式】监听托盘菜单切换交互模式事件
+      listen<string>('interaction-mode-changed', (event) => {
+        const mode = event.payload;
+        log.info(`[Tray] 交互模式已切换: ${mode}`);
+        // 更新内存 config（Rust 端已持久化到磁盘），useSceneShortcuts 会读取新值
+        setConfig(prev => (prev ? { ...prev, interactionMode: mode as 'tap' | 'hold' } : prev));
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn(); // 如果已 unmount，立即取消监听
+        }
+      });
     });
 
     return () => {
@@ -471,6 +485,8 @@ function App() {
         isSegmentTranscribeActiveRef.current = false;
         streamingTextRef.current = '';
         log.debug('Cleared segment transcription buffers on cancel');
+        // 【hold 模式】清理按住录音的残留状态
+        clearHoldState();
         // 注：ESC 取消快捷键在 esc-cancel-triggered 监听器中统一注销，此处不再重复调用
       }).then(fn => {
         if (mounted) {
@@ -514,6 +530,8 @@ function App() {
         isSegmentTranscribeActiveRef.current = false;
         streamingTextRef.current = '';
         log.debug('[ESC] Cleared segment transcription buffers');
+        // 【hold 模式】清理按住录音的残留状态
+        clearHoldState();
         // 隐藏 float panel
         try {
           await hideFloatPanel('esc-cancel');
@@ -1537,7 +1555,13 @@ function App() {
   }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
   // Register shortcuts for all scenes
-  const { registerShortcutWithResult, setPaused } = useSceneShortcuts(config?.scenes || [], handleShortcutTriggered, recorder.isRecording);
+  // Register shortcuts for all scenes
+  const { registerShortcutWithResult, setPaused, clearHoldState } = useSceneShortcuts(
+    config?.scenes || [],
+    handleShortcutTriggered,
+    recorder.isRecording,
+    config?.interactionMode ?? 'tap'
+  );
 
   // Check for shortcut conflict with existing scenes
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {

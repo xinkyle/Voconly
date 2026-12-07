@@ -169,6 +169,8 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 录音交互方式：'tap' 按一下开始/再按一下结束（默认）；'hold' 按住说话，松开停止并显示文字 */
+  interactionMode?: 'tap' | 'hold';
 }
 
 // 麦克风设备

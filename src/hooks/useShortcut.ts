@@ -13,6 +13,12 @@ interface UseShortcutOptions {
   onShortcutTriggered?: (sceneId: string, skipLlm: boolean) => void;
   /** 当前是否正在录音（用于双击检测逻辑） */
   isRecording?: boolean;
+  /**
+   * 录音交互方式：
+   * - 'tap'（默认）：按一下快捷键开始录音，说完后再按一下结束录音
+   * - 'hold'：按住快捷键说话，松开停止录音并显示识别文字
+   */
+  interactionMode?: 'tap' | 'hold';
 }
 
 // Registration result for fallback handling
@@ -33,6 +39,8 @@ interface UseShortcutReturn {
   checkConflict: (shortcut: string) => string | null;
   setPaused: (paused: boolean) => void;
   clearKeyPressedState: () => void;
+  /** 【hold 模式】清理按住录音的残留状态（录音被外部取消/异常终止时调用，避免下次按键被误判为重复按下） */
+  clearHoldState: () => void;
 }
 
 // keyhook 事件 payload 类型
@@ -237,6 +245,14 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   const onShortcutTriggeredRef = useRef(onShortcutTriggered);
   onShortcutTriggeredRef.current = onShortcutTriggered;
 
+  // 录音交互方式：'tap' 按一下开始/再按一下结束（默认）；'hold' 按住说话松开结束
+  const interactionModeRef = useRef<'tap' | 'hold'>(options.interactionMode ?? 'tap');
+  interactionModeRef.current = options.interactionMode ?? 'tap';
+
+  // 【hold 模式】当前按住待结束的快捷键场景（sceneId -> 完整快捷键字符串）
+  // 记录完整快捷键字符串以便松开时精确识别属于哪个场景
+  const holdPressedSceneRef = useRef<Map<string, string>>(new Map());
+
   // 检查快捷键冲突
   const checkConflict = useCallback((shortcut: string): string | null => {
     if (registeredShortcutsRef.current.includes(shortcut)) {
@@ -302,6 +318,9 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 清空按键状态（焦点丢失时调用）
   const clearKeyPressedState = useCallback(() => {
     pressedKeysRef.current.clear();
+    // 【hold 模式】清空按住记录：焦点丢失后用户已无法完成"按住-松开"序列，
+    // 保留记录会导致松开事件永远等不到，录音卡住
+    holdPressedSceneRef.current.clear();
     log.debug('按键状态已清空（焦点丢失或窗口隐藏）');
   }, []);
 
@@ -310,6 +329,19 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     const now = Date.now();
     const pressedKeys = pressedKeysRef.current;
     const expectedKeys = parseShortcutKeys(shortcut);
+
+    // 【hold 模式】按住说话：按下立即触发开始录音，松开（由 handleKeyRelease 处理）触发结束
+    if (interactionModeRef.current === 'hold') {
+      // 已在录音/已触发过，忽略重复按下
+      if (holdPressedSceneRef.current.has(sceneId)) {
+        log.debug(`[hold] 已按下触发过，忽略重复: sceneId=${sceneId}`);
+        return;
+      }
+      log.info(`[Shortcut] 🎤 [hold] 按下快捷键，立即开始录音: sceneId=${sceneId}, shortcut=${shortcut}`);
+      holdPressedSceneRef.current.set(sceneId, shortcut);
+      triggerShortcut(sceneId, false);
+      return;
+    }
 
     // 检查最近是否触发过（防止按键按住时重复触发）
     const recentlyTriggered = recentlyTriggeredRef.current.get(sceneId);
@@ -379,6 +411,38 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
     pendingTriggerRef.current.set(sceneId, { timestamp: now, timerId });
   }, [triggerShortcut]);
+
+  // 【hold 模式】处理按键松开：检查是否有按下时已触发录音的快捷键，若有则触发结束
+  const handleKeyRelease = useCallback(() => {
+    if (interactionModeRef.current !== 'hold') return;
+    if (holdPressedSceneRef.current.size === 0) return;
+
+    // 遍历所有已按下触发过的快捷键，检查当前按下的键是否仍覆盖该快捷键的任意键
+    for (const [sceneId, shortcut] of holdPressedSceneRef.current.entries()) {
+      const keys = parseShortcutKeys(shortcut);
+      const stillPressed = keys.some(k => pressedKeysRef.current.has(k));
+
+      // 当前按下的键仍包含该快捷键的任意键，说明用户还没完全松开，不触发结束
+      if (stillPressed) {
+        continue;
+      }
+
+      // 完全松开：从记录中移除并触发结束录音
+      log.info(`[Shortcut] 🎤 [hold] 松开快捷键，触发结束录音: sceneId=${sceneId}, shortcut=${shortcut}`);
+      holdPressedSceneRef.current.delete(sceneId);
+      triggerShortcut(sceneId, false);
+      return;
+    }
+  }, [triggerShortcut]);
+
+  // 【hold 模式】清理按住录音的残留状态
+  // 录音被外部取消（ESC / 异常）后调用，避免下次按键被误判为"重复按下"
+  const clearHoldState = useCallback(() => {
+    if (holdPressedSceneRef.current.size > 0) {
+      log.debug(`[hold] 清理残留的按住状态: ${Array.from(holdPressedSceneRef.current.keys()).join(', ')}`);
+      holdPressedSceneRef.current.clear();
+    }
+  }, []);
 
   // 检查是否匹配已注册的快捷键，并返回是否匹配
   const checkShortcutMatchAndBlock = useCallback((): boolean => {
@@ -533,8 +597,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     } else if (eventType === 'up') {
       // 按键释放
       pressedKeysRef.current.delete(keyName);
+
+      // 【hold 模式】松开按键：若之前按下时已触发开始录音，现在触发结束
+      if (interactionModeRef.current === 'hold' && relevantKeysRef.current.has(keyName)) {
+        handleKeyRelease();
+      }
     }
-  }, [checkShortcutMatch, cancelPendingSingleKey]);
+  }, [checkShortcutMatch, cancelPendingSingleKey, handleKeyRelease]);
 
   // 初始化 keyhook 监听
   const initializeKeyhook = useCallback(async () => {
@@ -841,6 +910,11 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       // 更新按键状态
       pressedKeysRef.current.delete(keyName);
+
+      // 【hold 模式】松开按键：若之前按下时已触发开始录音，现在触发结束
+      if (interactionModeRef.current === 'hold' && relevantKeysRef.current.has(keyName)) {
+        handleKeyRelease();
+      }
     };
 
     // 添加事件监听
@@ -898,6 +972,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     checkConflict,
     setPaused,
     clearKeyPressedState,
+    clearHoldState,
   };
 }
 
@@ -907,11 +982,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
  * @param scenes Array of scenes to register shortcuts for
  * @param onShortcutTriggered Callback when any shortcut is triggered (sceneId, skipLlm)
  * @param isRecording Current recording state (used for double-tap detection)
+ * @param interactionMode 录音交互方式：'tap'（默认，按一下开始/再按一下结束）或 'hold'（按住说话，松开结束）
  */
 export function useSceneShortcuts(
   scenes: Scene[],
   onShortcutTriggered?: (sceneId: string, skipLlm: boolean) => void,
-  isRecording?: boolean
+  isRecording?: boolean,
+  interactionMode?: 'tap' | 'hold'
 ) {
   const {
     registerShortcut,
@@ -923,7 +1000,8 @@ export function useSceneShortcuts(
     checkConflict,
     setPaused,
     clearKeyPressedState,
-  } = useShortcut({ onShortcutTriggered, isRecording });
+    clearHoldState,
+  } = useShortcut({ onShortcutTriggered, isRecording, interactionMode });
 
   // Register shortcuts for all enabled scenes
   const registerAllScenes = useCallback(async () => {
@@ -988,5 +1066,6 @@ export function useSceneShortcuts(
     checkConflict: checkShortcutConflict,
     setPaused,
     clearKeyPressedState,
+    clearHoldState,
   };
 }

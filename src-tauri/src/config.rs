@@ -522,11 +522,21 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 录音交互方式：
+    /// "tap"  - 按一下快捷键开始录音，说完后再按一下结束录音（默认，兼容旧版行为）
+    /// "hold" - 按住快捷键说话，松开停止录音并显示识别文字
+    #[serde(default = "default_interaction_mode")]
+    pub interaction_mode: String,
 }
 
 /// 默认输出文字脚本
 fn default_output_script() -> String {
     "zh-CN".to_string()
+}
+
+/// 默认录音交互方式：按一下开始/再按一下结束（兼容旧版行为）
+fn default_interaction_mode() -> String {
+    "tap".to_string()
 }
 
 /// 默认 ASR 模型闲置超时时间（300 秒 = 5 分钟）
@@ -616,6 +626,7 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            interaction_mode: default_interaction_mode(), // 默认按一下开始/再按一下结束
         }
     }
 }

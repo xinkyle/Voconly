@@ -72,7 +72,11 @@
       "outputScript": "Chinese Output Script",
       "outputScriptDesc": "Transcription results output in Simplified Chinese by default, switch to Traditional Chinese if needed",
       "outputScriptZhCN": "Simplified Chinese",
-      "outputScriptZhTW": "Traditional Chinese"
+      "outputScriptZhTW": "Traditional Chinese",
+      "interactionMode": "Hold to speak",
+      "interactionModeDesc": "On: hold the hotkey to speak, release to stop and show text. Off: tap once to start, tap again to stop",
+      "interactionModeTap": "Tap once to start, tap again to stop",
+      "interactionModeHold": "Hold to speak, release to stop and show text"
     },
     "prompt": {
       "title": "Scene Prompt Management",
