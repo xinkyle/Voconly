@@ -169,6 +169,10 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 是否记住按下快捷键那一刻的输入窗口，识别完成后把文字送回该窗口（默认 true） */
+  rememberTargetWindow?: boolean;
+  /** 注入文字后的焦点位置：'target' 留在目标窗口（默认）；'previous' 切回注入前的窗口 */
+  focusAfterInput?: 'target' | 'previous';
 }
 
 // 麦克风设备

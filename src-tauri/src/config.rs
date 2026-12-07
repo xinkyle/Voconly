@@ -522,6 +522,18 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 是否记住按下快捷键那一刻的输入窗口，识别完成后把文字送回该窗口。
+    /// 默认 true。关闭时沿用旧行为：注入到当前前台窗口。
+    #[serde(default = "default_true")]
+    pub remember_target_window: bool,
+    /// 文字注入后的焦点位置："target" 留在目标窗口（默认）；"previous" 切回注入前的窗口。
+    #[serde(default = "default_focus_after_input")]
+    pub focus_after_input: String,
+}
+
+/// 默认文字注入后焦点停留位置：留在目标窗口
+fn default_focus_after_input() -> String {
+    "target".to_string()
 }
 
 /// 默认输出文字脚本
@@ -616,6 +628,8 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            remember_target_window: true, // 默认记住触发时的输入窗口
+            focus_after_input: default_focus_after_input(), // 默认注入后留在目标窗口
         }
     }
 }

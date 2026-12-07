@@ -25,6 +25,8 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
   const [previewHeight, setPreviewHeight] = useState<PreviewHeight>(config.previewHeight ?? 'low');
   const [asrIdleTimeout, setAsrIdleTimeout] = useState<number>(config.asrIdleTimeoutSeconds ?? 300);
   const [outputScript, setOutputScript] = useState<OutputScript>((config.outputScript as OutputScript) ?? 'zh-CN');
+  const [rememberTargetWindow, setRememberTargetWindow] = useState<boolean>(config.rememberTargetWindow ?? true);
+  const [focusAfterInput, setFocusAfterInput] = useState<'target' | 'previous'>(config.focusAfterInput ?? 'target');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +49,10 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     setSelectedMic(config.defaultMicrophone || '');
     setAsrIdleTimeout(config.asrIdleTimeoutSeconds ?? 300);
     setOutputScript(config.outputScript ?? 'zh-CN');
+    setRememberTargetWindow(config.rememberTargetWindow ?? true);
+    setFocusAfterInput(config.focusAfterInput ?? 'target');
     setLoading(false);
-  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript]);
+  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript, config.rememberTargetWindow, config.focusAfterInput]);
 
   // Load microphones and log dir on mount
   useEffect(() => {
@@ -183,6 +187,18 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     onSave(newConfig);
   };
 
+  const handleRememberTargetWindowToggle = (enabled: boolean) => {
+    setRememberTargetWindow(enabled);
+    const newConfig = { ...config, rememberTargetWindow: enabled };
+    onSave(newConfig);
+  };
+
+  const handleFocusAfterInputChange = (value: 'target' | 'previous') => {
+    setFocusAfterInput(value);
+    const newConfig = { ...config, focusAfterInput: value };
+    onSave(newConfig);
+  };
+
   // Render loading state
   if (loading) {
     return (
@@ -267,6 +283,59 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
               }`}
             />
           </button>
+        </div>
+
+        {/* 记住快捷键触发时的输入窗口 */}
+        <div className={`flex items-center justify-between p-3 rounded-xl border border-gray-100 transition-all duration-200 ${
+          rememberTargetWindow ? 'bg-gray-100' : 'bg-white hover:bg-gray-50'
+        }`}>
+          <div className="flex items-center">
+            <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3">
+              <svg className={`w-4 h-4 ${rememberTargetWindow ? 'text-gray-900' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-gray-900">{t('settings.system.rememberTargetWindow')}</p>
+              <p className="text-xs text-gray-500">{t('settings.system.rememberTargetWindowDesc')}</p>
+            </div>
+          </div>
+          <button
+            onClick={() => handleRememberTargetWindowToggle(!rememberTargetWindow)}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-gray-700 focus:ring-offset-2 ${
+              rememberTargetWindow ? 'bg-gray-700' : 'bg-gray-200'
+            } cursor-pointer`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                rememberTargetWindow ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* 注入后的焦点位置 */}
+        <div className="flex items-center justify-between p-3 rounded-xl border border-gray-100 bg-white hover:bg-gray-50 transition-all duration-200">
+          <div className="flex items-center">
+            <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3">
+              <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 9l3 3m-3 3l3-3m0 0H8m13 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-gray-900">{t('settings.system.focusAfterInput')}</p>
+              <p className="text-xs text-gray-500">{t('settings.system.focusAfterInputDesc')}</p>
+            </div>
+          </div>
+          <Select
+            value={focusAfterInput}
+            onChange={(value) => handleFocusAfterInputChange(value as 'target' | 'previous')}
+            size="small"
+            options={[
+              { id: 'target', name: t('settings.system.focusAfterInputTarget') },
+              { id: 'previous', name: t('settings.system.focusAfterInputPrevious') },
+            ]}
+          />
         </div>
 
         {/* Language setting */}

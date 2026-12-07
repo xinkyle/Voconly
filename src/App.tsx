@@ -1468,6 +1468,17 @@ function App() {
 
     log.info(`[HANDLE_SHORTCUT] currentRecorder.isRecording: ${currentRecorder.isRecording}`);
 
+    // 在开始录音的那一刻记住当前输入目标窗口（必须在显示悬浮面板之前捕获，
+    // 否则会捕获到应用自己的窗口）。识别完成后文字会被送回这个窗口。
+    if (!currentRecorder.isRecording && config?.rememberTargetWindow !== false) {
+      try {
+        const captured = await invoke<boolean>('capture_target_window');
+        log.info(`[HANDLE_SHORTCUT] 目标窗口捕获${captured ? '成功' : '失败'}`);
+      } catch (err) {
+        log.error(`[HANDLE_SHORTCUT] 目标窗口捕获异常: ${err}`);
+      }
+    }
+
     // Toggle recording: if not recording, start; if recording, stop
     if (currentRecorder.isRecording) {
       log.info('[HANDLE_SHORTCUT] Stopping recording with optimistic UI...');
