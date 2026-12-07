@@ -6,8 +6,11 @@ interface ConfirmModalProps {
   message: string;
   confirmText?: string;
   cancelText?: string;
+  /** 可选的第三个动作（如「下次启动生效」），不传则只显示两个按钮 */
+  thirdText?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  onThird?: () => void;
 }
 
 export default function ConfirmModal({
@@ -16,8 +19,10 @@ export default function ConfirmModal({
   message,
   confirmText = '确认',
   cancelText = '取消',
+  thirdText,
   onConfirm,
   onCancel,
+  onThird,
 }: ConfirmModalProps) {
   // Handle Escape key to close modal
   useEffect(() => {
@@ -74,6 +79,14 @@ export default function ConfirmModal({
           >
             {cancelText}
           </button>
+          {thirdText && onThird && (
+            <button
+              onClick={onThird}
+              className="px-5 py-2.5 text-sm font-medium text-gray-900 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg transition-all duration-200 active:scale-95"
+            >
+              {thirdText}
+            </button>
+          )}
           <button
             onClick={onConfirm}
             autoFocus

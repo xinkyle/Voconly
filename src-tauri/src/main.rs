@@ -92,6 +92,12 @@ struct AppState {
     preview_window_visible: Mutex<bool>,
     // 独立的录音状态标志（区分 "已预加载VAD" 和 "正在录音"）
     is_recording: Mutex<bool>,
+    // 按下快捷键那一刻记住的输入目标窗口，供识别完成后把文字送回该窗口
+    #[cfg(windows)]
+    remembered_target: Mutex<Option<text_input::windows::InputTarget>>,
+    // 调用 simulate_input 之前的前台窗口，用于「注入后切回」策略
+    #[cfg(windows)]
+    pre_injection_target: Mutex<Option<text_input::windows::InputTarget>>,
 }
 
 /// Shortcut trigger event payload with skip_llm flag
@@ -2078,6 +2084,22 @@ fn main() {
         console_filter_start.elapsed().as_millis()
     );
 
+    // 应用「下次启动生效」的用户数据目录（必须早于任何路径/日志/配置解析）
+    let pending_dir_start = Instant::now();
+    config::apply_pending_user_data_dir();
+    debug!(
+        "[STARTUP] 待生效用户数据目录处理完成, 耗时: {}ms",
+        pending_dir_start.elapsed().as_millis()
+    );
+
+    // 应用「下次启动生效」的模型目录（必须先于模型扫描）
+    let pending_models_start = Instant::now();
+    config::apply_pending_models_dir();
+    debug!(
+        "[STARTUP] 待生效模型目录处理完成, 耗时: {}ms",
+        pending_models_start.elapsed().as_millis()
+    );
+
     // Load config first to initialize model manager
     let config_start = Instant::now();
     let config = load_config()
@@ -2086,6 +2108,13 @@ fn main() {
     debug!(
         "[STARTUP] 配置加载完成, 耗时: {}ms",
         config_start.elapsed().as_millis()
+    );
+
+    // 按配置设置模型目录覆盖（默认是 exe 同级的 models）
+    paths::set_models_dir_override(config::resolve_config_models_dir(&config));
+    debug!(
+        "[STARTUP] 模型目录确定: {:?}",
+        paths::models_dir().map(|p| p.display().to_string())
     );
 
     // 从配置中读取日志级别并设置全局原子变量
@@ -2199,6 +2228,10 @@ fn main() {
             preview_text: Mutex::new(String::new()),
             preview_window_visible: Mutex::new(false),
             is_recording: Mutex::new(false),
+            #[cfg(windows)]
+            remembered_target: Mutex::new(None),
+            #[cfg(windows)]
+            pre_injection_target: Mutex::new(None),
         })
         .manage(app_services)
         .manage(performance_state)
@@ -2342,6 +2375,11 @@ fn main() {
             log_settings::open_log_dir,
             log_settings::get_models_dir_path,
             log_settings::open_models_dir,
+            log_settings::get_user_data_dir_path,
+            log_settings::open_user_data_dir,
+            log_settings::set_user_data_dir,
+            log_settings::set_models_dir,
+            log_settings::reset_user_data_dir,
             log_settings::get_log_level,
             log_settings::set_log_level,
             log_settings::log_from_frontend,
