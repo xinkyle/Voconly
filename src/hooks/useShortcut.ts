@@ -214,6 +214,18 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 用于区分单键快捷键与 Shift + · 这类组合输入
   const pressedModifiersRef = useRef<Set<string>>(new Set());
 
+  // 修饰键单键快捷键候选：按下瞬间无法预知用户是否会继续按其它键，
+  // 先记录，等松开时若期间没有其它键伴随才真正触发。
+  const modifierCandidateRef = useRef<Map<string, {
+    sceneId: string;
+    shortcut: string;
+    contaminated: boolean;
+  }>>(new Map());
+
+  // 所有当前按下的键（含不在快捷键配置里的键），用于判断修饰键是否
+  // 被当作组合键的底座（如 RightCtrl + Enter 中的 Enter）。
+  const allPressedKeysRef = useRef<Set<string>>(new Set());
+
   // 【修复】相关键集合：只记录出现在用户配置的快捷键中的键
   // 这样可以避免记录无关的按键（如 Win+D 中的 Win 和 D），防止系统快捷键干扰
   const relevantKeysRef = useRef<Set<string>>(new Set());
@@ -318,6 +330,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   const clearKeyPressedState = useCallback(() => {
     pressedKeysRef.current.clear();
     pressedModifiersRef.current.clear();
+    allPressedKeysRef.current.clear();
+    modifierCandidateRef.current.clear();
     log.debug('按键状态已清空（焦点丢失或窗口隐藏）');
   }, []);
 
@@ -331,6 +345,29 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       log.debug(`[修饰键检查] 单键快捷键 ${shortcut} 伴随 ${extras.join('+')}，忽略`);
     }
     return extras.length > 0;
+  }, []);
+
+  // 记录任意按键按下（含非快捷键配置中的键），污染所有待定的修饰键候选
+  const noteKeyDown = useCallback((keyName: string) => {
+    const wasDown = allPressedKeysRef.current.has(keyName);
+    allPressedKeysRef.current.add(keyName);
+    if (wasDown) return;
+
+    for (const [candidateKey, candidate] of modifierCandidateRef.current) {
+      if (candidateKey !== keyName && !candidate.contaminated) {
+        candidate.contaminated = true;
+        log.debug(`[修饰键快捷键] ${candidate.shortcut} 按住期间按下 ${keyName}，判定为组合键，本次触发作废`);
+      }
+    }
+    // 任意新键按下都要给组合键让路（原来只对修饰键/相关键生效，
+    // RightCtrl+Enter 里的 Enter 不在相关键集合里，会漏掉）
+    if (pendingSingleKeyRef.current) {
+      cancelPendingSingleKey();
+    }
+  }, [cancelPendingSingleKey]);
+
+  const noteKeyUp = useCallback((keyName: string) => {
+    allPressedKeysRef.current.delete(keyName);
   }, []);
 
   // 处理快捷键匹配
@@ -413,6 +450,19 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     pendingTriggerRef.current.set(sceneId, { timestamp: now, timerId });
   }, [triggerShortcut, hasExtraModifierPressed]);
 
+  // 修饰键松开时最终确认：按住期间没有其它键参与才真正触发
+  const resolveModifierRelease = useCallback((keyName: string) => {
+    const candidate = modifierCandidateRef.current.get(keyName);
+    if (!candidate) return;
+    modifierCandidateRef.current.delete(keyName);
+    if (candidate.contaminated || allPressedKeysRef.current.size > 0) {
+      log.debug(`[修饰键快捷键] ${candidate.shortcut} 被当作组合键底座使用，本次触发作废`);
+      return;
+    }
+    log.info(`[Shortcut] [修饰键快捷键] ${candidate.shortcut} 单独按下并松开，触发`);
+    handleShortcutMatch(candidate.sceneId, candidate.shortcut);
+  }, [handleShortcutMatch]);
+
   // 检查是否匹配已注册的快捷键，并返回是否匹配
   const checkShortcutMatchAndBlock = useCallback((): boolean => {
     const pressedKeys = pressedKeysRef.current;
@@ -443,6 +493,17 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       // 精确匹配成功
       log.debug(`快捷键精确匹配: ${shortcut} -> sceneId=${sceneId}`);
+
+      // 【修复2】修饰键单键快捷键（如 RightCtrl）：按下瞬间无法预知用户是否会
+      // 继续按 Enter / - / = 组成系统组合键，先登记候选，松开时再决定是否触发。
+      if (keys.length === 1 && ALL_MODIFIER_KEYS.has(keys[0])) {
+        modifierCandidateRef.current.set(keys[0], {
+          sceneId, shortcut, contaminated: allPressedKeysRef.current.size > 1,
+        });
+        log.debug(`[修饰键快捷键] ${shortcut} 按下，等待松开确认`);
+        // 不在按下时触发、也不拦截按键，放行 RightCtrl+Enter 等组合键
+        return false;
+      }
 
       // 【组合键优先】检查是否是单键且是组合键的前缀
       if (keys.length === 1 && isPrefixOfOtherShortcut(shortcut)) {
@@ -501,6 +562,15 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       // 精确匹配成功
       log.debug(`快捷键精确匹配: ${shortcut} -> sceneId=${sceneId}`);
 
+      // 【修复2】修饰键单键快捷键：先登记候选，松开时再确认
+      if (keys.length === 1 && ALL_MODIFIER_KEYS.has(keys[0])) {
+        modifierCandidateRef.current.set(keys[0], {
+          sceneId, shortcut, contaminated: allPressedKeysRef.current.size > 1,
+        });
+        log.debug(`[修饰键快捷键] ${shortcut} 按下，等待松开确认`);
+        return;
+      }
+
       // 【组合键优先】检查是否是单键且是组合键的前缀
       if (keys.length === 1 && isPrefixOfOtherShortcut(shortcut)) {
         // 取消之前的待定触发
@@ -549,15 +619,19 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
     log.debug(`键盘事件: ${keyName} (${eventType})`);
 
+    // 【修复2】先记录全量按键，再按事件类型处理。Enter / - / = 这类键不在
+    // 快捷键配置里，但它们是 RightCtrl + Enter 组合的一部分，必须被感知到。
+    if (eventType === 'down') {
+      noteKeyDown(keyName);
+    } else {
+      noteKeyUp(keyName);
+    }
+
     // 独立记录所有修饰键状态（即使它本身不是已配置的快捷键）
     // 这样 pressedKeys 仍能只保留相关键，但单键快捷键可以识别 Shift + · 这类组合输入
     if (ALL_MODIFIER_KEYS.has(keyName)) {
       if (eventType === 'down') {
         pressedModifiersRef.current.add(keyName);
-        // 新修饰键按下，取消待定的单键触发（给组合键让路）
-        if (pendingSingleKeyRef.current) {
-          cancelPendingSingleKey();
-        }
       } else if (eventType === 'up') {
         pressedModifiersRef.current.delete(keyName);
       }
@@ -575,13 +649,6 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       const wasPressed = pressedKeysRef.current.has(keyName);
       pressedKeysRef.current.add(keyName);
 
-      // 【组合键优先】新键按下时，取消待定的单键触发
-      // 这样 ALT+. 中的 ALT 待定会被取消，让 ALT+. 能正常匹配
-      if (!wasPressed && pendingSingleKeyRef.current) {
-        log.debug(`[组合键优先] 新键 ${keyName} 按下，取消待定单键: ${pendingSingleKeyRef.current.shortcut}`);
-        cancelPendingSingleKey();
-      }
-
       // 只有新按下的键才检查快捷键匹配
       if (!wasPressed) {
         log.debug(`[handleKeyEvent] 🔍 检查快捷键匹配, 当前按下: ${Array.from(pressedKeysRef.current).join('+')}`);
@@ -590,8 +657,11 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     } else if (eventType === 'up') {
       // 按键释放
       pressedKeysRef.current.delete(keyName);
+
+      // 【修复2】修饰键单键快捷键：松开时确认是否为单独按下
+      resolveModifierRelease(keyName);
     }
-  }, [checkShortcutMatch, cancelPendingSingleKey]);
+  }, [checkShortcutMatch, noteKeyDown, noteKeyUp, resolveModifierRelease]);
 
   // 初始化 keyhook 监听
   const initializeKeyhook = useCallback(async () => {
@@ -786,6 +856,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       isPausedRef.current = true;
       pressedKeysRef.current.clear();
       pressedModifiersRef.current.clear();
+      allPressedKeysRef.current.clear();
+      modifierCandidateRef.current.clear();
       cancelPendingSingleKey();
       pendingTriggerRef.current.forEach(entry => {
         if (entry.timerId !== null) clearTimeout(entry.timerId);
@@ -799,6 +871,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
         isPausedRef.current = false;
         pressedKeysRef.current.clear();
         pressedModifiersRef.current.clear();
+        allPressedKeysRef.current.clear();
+        modifierCandidateRef.current.clear();
         void updateBlockRule();
         log.debug('快捷键监听已恢复');
       }, 300);
@@ -847,32 +921,21 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       log.debug(`[DOM Keydown] 📥 收到键盘事件: ${keyName}`);
 
+      // 【修复2】全量按键记录 + 污染修饰键候选（Enter / - / = 等不在相关键集合里）
+      noteKeyDown(keyName);
+
       // 与 keyhook 路径一致：独立记录修饰键状态
       if (ALL_MODIFIER_KEYS.has(keyName)) {
         pressedModifiersRef.current.add(keyName);
-        if (pendingSingleKeyRef.current) {
-          cancelPendingSingleKey();
-        }
       }
 
       // 检查是否是修饰键（包含 macOS 的 Option 和 Cmd）
-      const isModifierKey = ['LeftAlt', 'RightAlt', 'LeftCtrl', 'RightCtrl', 'LeftShift', 'RightShift', 'LeftWindows', 'RightWindows', 'LeftOption', 'RightOption', 'LeftCmd', 'RightCmd'].includes(keyName);
+      const isModifierKey = ALL_MODIFIER_KEYS.has(keyName);
 
-      // 【改进】对于修饰键，只有配置了单独快捷键时才阻止默认行为
-      // 与 keyhook 层保持一致：组合键前缀不阻塞，让系统正常处理
+      // 【修复2】修饰键一律不阻止默认行为：它是 Ctrl+Enter / Ctrl+- 等组合键的底座，
+      // 即使本身被设为单键快捷键也要放行，触发时机改到松开时判定。
       if (isModifierKey) {
-        // 检查是否配置了单独的这个修饰键作为快捷键
-        const hasStandaloneShortcut = registeredShortcutsRef.current.some(s => {
-          const keys = parseShortcutKeys(s);
-          return keys.length === 1 && keys[0] === keyName;
-        });
-
-        if (hasStandaloneShortcut) {
-          e.preventDefault();
-          log.debug(`[DOM Keydown] 🚫 修饰键已配置为单独快捷键，阻止系统行为: ${keyName}`);
-        } else {
-          log.debug(`[DOM Keydown] ✅ 修饰键未单独配置，放行系统行为: ${keyName}`);
-        }
+        log.debug(`[DOM Keydown] ✅ 修饰键放行系统行为: ${keyName}`);
       }
 
       // 更新按键状态
@@ -908,9 +971,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       // 更新按键状态
       pressedKeysRef.current.delete(keyName);
+      noteKeyUp(keyName);
       if (ALL_MODIFIER_KEYS.has(keyName)) {
         pressedModifiersRef.current.delete(keyName);
       }
+
+      // 【修复2】修饰键单键快捷键：松开时确认是否为单独按下
+      resolveModifierRelease(keyName);
     };
 
     // 添加事件监听
@@ -946,6 +1013,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       }
       pendingTriggerRef.current.clear();
       recentlyTriggeredRef.current.clear();
+      modifierCandidateRef.current.clear();
+      allPressedKeysRef.current.clear();
       // 清理焦点监听
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -955,7 +1024,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
         window.removeEventListener('keyup', handleKeyUp);
       }
     };
-  }, [initializeKeyhook, clearKeyPressedState, checkShortcutMatch]);
+  }, [initializeKeyhook, clearKeyPressedState, checkShortcutMatch, noteKeyDown, noteKeyUp, resolveModifierRelease]);
 
   return {
     registerShortcut,
