@@ -169,8 +169,34 @@ fn should_block_key(keycode: &str) -> bool {
         }
     };
 
-    // 如果没有需要的修饰键（单键快捷键），直接拦截
+    // 单键快捷键：只有没有其它修饰键按下时才拦截。
+    // 例如把 ·（`）设为快捷键时，Shift + ·（~）属于组合输入，必须放行，
+    // 否则用户将永远无法输入 ~。
     if required_modifiers.is_empty() {
+        // 【修复】快捷键本身就是修饰键（如 RightCtrl）时永远不拦截：
+        // Ctrl/Alt/Shift/Win 是组合键的底座，按下瞬间无法预知用户是否会接着按其它键，
+        // 拦截它会吞掉 RightCtrl+Enter / RightCtrl+- 等所有组合键。
+        // 这类快捷键的触发改由前端在「松开且期间没有其它键」时判定。
+        if MODIFIER_KEYS.contains(&keycode) {
+            tracing::info!(
+                "[Keyhook] ✅ Modifier shortcut {} passes through (combo base)",
+                keycode
+            );
+            return false;
+        }
+
+        if let Ok(guard) = PRESSED_MODIFIERS.lock() {
+            // 普通单键快捷键（非修饰键）：不能有其它修饰键伴随
+            let other_modifiers: Vec<&String> =
+                guard.iter().filter(|m| m.as_str() != keycode).collect();
+            if !other_modifiers.is_empty() {
+                tracing::info!(
+                    "[Keyhook] ✅ Single-key shortcut {} not blocked: other modifiers pressed ({:?})",
+                    keycode, other_modifiers
+                );
+                return false;
+            }
+        }
         tracing::info!("[Keyhook] 🚫 Blocking single-key shortcut: {}", keycode);
         return true;
     }
