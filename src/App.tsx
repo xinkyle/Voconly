@@ -1541,6 +1541,8 @@ function App() {
 
   // Check for shortcut conflict with existing scenes
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
+    // 空快捷键表示该场景未绑定，不参与冲突判断
+    if (!shortcut || !shortcut.trim()) return null;
     if (!config?.scenes) return null;
 
     const scenes = config.scenes;

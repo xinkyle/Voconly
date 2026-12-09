@@ -147,6 +147,9 @@ fn key_to_code(key: Key) -> (&'static str, u32) {
         // 其他
         Key::Function => ("Fn", 0xFF),
         Key::IntlBackslash => ("IntlBackslash", 0xE2),
+        // 菜单键（右键菜单键）：rdev 在 Windows 上没有对应枚举，
+        // VK_APPS(0x5F) 会以 Unknown(95) 上报，这里还原成统一的 "Apps" 标识符
+        Key::Unknown(0x5F) => ("Apps", 0x5F),
         Key::Unknown(code) => ("Unknown", code),
     }
 }
