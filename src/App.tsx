@@ -1536,8 +1536,42 @@ function App() {
     isProcessingShortcutRef.current = false;
   }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
+  // 【长按录音】处理长按松开停止录音
+  const handleStopRecording = useCallback(async () => {
+    log.info('[长按录音] 处理长按松开停止录音');
+    const currentRecorder = recorderRef.current;
+    if (!currentRecorder) {
+      log.error('[长按录音] recorderRef.current is null');
+      return;
+    }
+
+    // 获取当前场景用于显示状态
+    const scene = currentSceneRef.current;
+    const sceneName = scene ? getSceneDisplayName(scene, t, config?.llmPromptPresets?.customPresets) : '';
+    const fullModelId = config?.globalModelConfig?.asrModel
+      ? getFullModelId(config.globalModelConfig.asrModel)
+      : '';
+
+    // 立即显示 "识别中" UI
+    showFloatPanelStatus('transcribing', sceneName, undefined, {
+      modelId: fullModelId,
+      device: 'GPU',
+      audioDuration: 0,
+      isTranscribing: true,
+      skipLlm: false,
+    });
+
+    // 停止录音
+    try {
+      await currentRecorder.stop();
+      log.info('[长按录音] stop() completed successfully');
+    } catch (error) {
+      log.error(`[长按录音] stop() failed with error: ${error}`);
+    }
+  }, [config, showFloatPanelStatus, t]);
+
   // Register shortcuts for all scenes
-  const { registerShortcutWithResult, setPaused } = useSceneShortcuts(config?.scenes || [], handleShortcutTriggered, recorder.isRecording);
+  const { registerShortcutWithResult, setPaused } = useSceneShortcuts(config?.scenes || [], handleShortcutTriggered, recorder.isRecording, handleStopRecording);
 
   // Check for shortcut conflict with existing scenes
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
