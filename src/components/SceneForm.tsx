@@ -132,9 +132,7 @@ export default function SceneForm({
   const validate = (): boolean => {
     const newErrors: { shortcut?: string; conflict?: string } = {};
 
-    if (!shortcut.trim()) {
-      newErrors.shortcut = t('sceneForm.shortcutRequired');
-    }
+    // 快捷键允许留空：场景可以先创建/保留，之后再设置快捷键
 
     // Check for conflicts using the provided checkConflict function or local check
     if (shortcut.trim() && checkConflict) {
@@ -362,6 +360,8 @@ export default function SceneForm({
       model: scene?.model || { modelId: '', quantization: undefined },
       enabled: true, // 场景始终启用
       promptType,
+      // 误按键兼容：编辑场景时保留已设置的兼容键
+      compatibleKey: scene?.compatibleKey,
     };
 
     onSave(sceneData);
