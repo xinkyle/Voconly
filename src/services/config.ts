@@ -51,6 +51,8 @@ interface RustScene {
   promptType?: string;
   /** 场景专属自定义提示词 */
   customPrompt?: string;
+  /** 误按键兼容：长按此键等同触发本场景快捷键（仅长按说话模式） */
+  compatibleKey?: string;
 }
 
 // Rust UserDictionary 类型
@@ -107,8 +109,24 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 是否记住按下快捷键那一刻的输入窗口
+  rememberTargetWindow?: boolean;
+  /// 注入文字后的焦点位置
+  focusAfterInput?: string;
+  /// 由用户口语决定标点输入
+  spokenPunctuation?: boolean;
   /// 录音交互方式：'tap' 按一下开始/再按一下结束；'hold' 按住说话，松开停止并显示文字
   interactionMode?: string;
+  /// 用户自定义用户数据目录路径（绝对路径）；为空时使用默认目录
+  customUserDataDir?: string;
+  /// 用户自定义模型目录路径（绝对路径，含 models 子目录）；为空时使用 exe 同级 models
+  customModelsDir?: string;
+  /// 【录音自动保存】录音文件存放目录（绝对路径）；为空时使用默认目录
+  recordingSaveDir?: string;
+  /// 【录音自动保存】音频格式：none 不保存 / wav / flac / ogg / mp3
+  recordingAudioFormat?: string;
+  /// 【控制浮条】状态条是否可见（默认 true）
+  controlBarVisible?: boolean;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -196,6 +214,7 @@ function convertSceneFromRust(rust: RustScene): Scene {
     enabled: rust.enabled,
     promptType: rust.promptType,
     customPrompt: rust.customPrompt,
+    compatibleKey: rust.compatibleKey,
   };
 }
 
@@ -238,6 +257,7 @@ function convertSceneToRust(scene: Scene): RustScene {
     enabled: scene.enabled,
     promptType: scene.promptType,
     customPrompt: scene.customPrompt,
+    compatibleKey: scene.compatibleKey,
   };
 }
 
@@ -276,8 +296,23 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    // 记住目标窗口与注入后焦点策略
+    rememberTargetWindow: rust.rememberTargetWindow ?? true,
+    focusAfterInput: rust.focusAfterInput === 'previous' ? 'previous' : 'target',
+    spokenPunctuation: rust.spokenPunctuation ?? false,
     // 录音交互方式
     interactionMode: rust.interactionMode === 'hold' ? 'hold' : 'tap',
+    // 用户自定义用户数据目录
+    userDataDir: rust.customUserDataDir,
+    // 用户自定义模型目录
+    modelsDir: rust.customModelsDir,
+    // 【录音自动保存】
+    recordingSaveDir: rust.recordingSaveDir,
+    recordingAudioFormat: rust.recordingAudioFormat === 'flac' || rust.recordingAudioFormat === 'ogg' || rust.recordingAudioFormat === 'mp3'
+      ? rust.recordingAudioFormat
+      : 'none',
+    // 【控制浮条】
+    controlBarVisible: rust.controlBarVisible ?? true,
   };
 }
 
@@ -328,8 +363,21 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    // 记住目标窗口与注入后焦点策略
+    rememberTargetWindow: config.rememberTargetWindow ?? true,
+    focusAfterInput: config.focusAfterInput ?? 'target',
+    spokenPunctuation: config.spokenPunctuation ?? false,
     // 录音交互方式
     interactionMode: config.interactionMode ?? 'tap',
+    // 用户自定义用户数据目录
+    customUserDataDir: config.userDataDir,
+    // 用户自定义模型目录
+    customModelsDir: config.modelsDir,
+    // 【录音自动保存】
+    recordingSaveDir: config.recordingSaveDir,
+    recordingAudioFormat: config.recordingAudioFormat ?? 'none',
+    // 【控制浮条】
+    controlBarVisible: config.controlBarVisible ?? true,
   };
 }
 
@@ -461,6 +509,24 @@ export async function loadConfigWithNotice(): Promise<LoadConfigResult> {
 export async function saveConfig(config: AppConfig): Promise<void> {
   const rustConfig = convertConfigToRust(config);
   await invoke('save_config', { config: rustConfig });
+  // 【口语标点输入】设置页保存后同步托盘勾选状态，避免两处不一致
+  try {
+    await invoke('sync_spoken_punctuation_menu', { enabled: config.spokenPunctuation === true });
+  } catch {
+    // 托盘未就绪时忽略（例如无桌面环境）
+  }
+  // 【录音自动保存】设置页保存后同步托盘格式菜单，避免两处不一致
+  try {
+    await invoke('sync_recording_save_menu', { format: config.recordingAudioFormat ?? 'none' });
+  } catch {
+    // 托盘未就绪时忽略（例如无桌面环境）
+  }
+  // 【控制浮条】设置页保存后同步托盘勾选项，避免两处不一致
+  try {
+    await invoke('sync_control_bar_menu', { visible: config.controlBarVisible ?? true });
+  } catch {
+    // 托盘未就绪时忽略（例如无桌面环境）
+  }
 }
 
 export async function getModelStoragePath(): Promise<string> {
