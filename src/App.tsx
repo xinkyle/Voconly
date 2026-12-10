@@ -39,6 +39,7 @@ import { processTextForSceneWithProgress } from './services/llm';
 import { preinitAudioCapture, checkMicrophonePermission, requestMicrophonePermission } from './services/audio';
 import { createLogger } from './services/log';
 import { countWords, getSceneNameFromPromptType } from './utils/i18n';
+import { applySpokenPunctuation } from './utils/spokenPunctuation';
 import { checkForUpdates, getUpdateState } from './services/updater';
 import UpdateDialog from './components/UpdateDialog';
 import PermissionModal from './components/PermissionModal';
@@ -359,8 +360,21 @@ function App() {
           fn(); // 如果已 unmount，立即取消监听
         }
       });
+    });
 
-      // 【hold 模式】监听托盘菜单切换交互模式事件
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+    };
+  }, []);
+
+  // 【录音交互方式】监听托盘菜单切换事件：同步内存中的 config，使 useShortcut 立即生效
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
       listen<string>('interaction-mode-changed', (event) => {
         const mode = event.payload;
         log.info(`[Tray] 交互模式已切换: ${mode}`);
@@ -380,8 +394,133 @@ function App() {
       unlistenRef.current?.();
     };
   }, []);
+  // 【口语标点输入】监听托盘菜单快捷切换：同步内存 config，使下一次转录立即生效
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
 
-  // Listen for accessibility permission denied (paste failed on macOS)
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<boolean>('spoken-punctuation-changed', (event) => {
+        const enabled = event.payload === true;
+        log.info(`[Tray] 口语标点输入已切换: ${enabled}`);
+        // Rust 端已持久化，这里只更新内存状态；设置页开关会随 config 变化同步
+        setConfig(prev => (prev ? { ...prev, spokenPunctuation: enabled } : prev));
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn(); // 如果已 unmount，立即取消监听
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+    };
+  }, []);
+  // 【录音自动保存】监听托盘菜单格式切换：同步内存 config，使下一次录音立即生效
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<string>('recording-save-changed', (event) => {
+        const format = event.payload;
+        log.info(`[Tray] 录音保存格式已切换: ${format}`);
+        // Rust 端已持久化，这里只更新内存状态；设置页格式下拉会随 config 变化同步
+        const fmt = (['none', 'wav', 'flac', 'ogg', 'mp3'] as const).includes(format as 'none' | 'wav' | 'flac' | 'ogg' | 'mp3')
+          ? (format as 'none' | 'wav' | 'flac' | 'ogg' | 'mp3')
+          : 'none';
+        setConfig(prev => (prev ? { ...prev, recordingAudioFormat: fmt } : prev));
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn(); // 如果已 unmount，立即取消监听
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+    };
+  }, []);
+  // 【控制浮条】监听显示/隐藏切换：同步内存 config，防止主窗口后续 saveConfig 用陈旧值覆盖
+  //（Rust 端 set_control_bar_visible 已持久化到磁盘，这里只同步内存）
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<boolean>('control-bar-visibility-changed', event => {
+        const visible = event.payload === true;
+        log.info(`[ControlBar] 可见性已切换: ${visible}`);
+        setConfig(prev => (prev ? { ...prev, controlBarVisible: visible } : prev));
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn();
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+    };
+  }, []);
+  // 【录音自动保存】监听保存结果：成功/失败都给出提示，失败原因也写入日志
+  useEffect(() => {
+    const unlistenRef = { current: null as (() => void) | null };
+    let mounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<{ path: string; message: string }>('recording-saved', (event) => {
+        const { path, message } = event.payload;
+        if (message) {
+          log.warn(`[RecordSave] ${message}: ${path}`);
+          showToast({ type: 'warning', title: t('settings.system.recordingSavedToast'), description: message });
+        } else {
+          log.info(`[RecordSave] 录音已保存: ${path}`);
+        }
+      }).then(fn => {
+        if (mounted) {
+          unlistenRef.current = fn;
+        } else {
+          fn();
+        }
+      });
+    });
+
+    const unlistenFailedRef = { current: null as (() => void) | null };
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!mounted) return;
+      listen<string>('recording-save-failed', (event) => {
+        const reason = event.payload;
+        log.error(`[RecordSave] 保存录音失败: ${reason}`);
+        showToast({ type: 'error', title: t('settings.system.recordingSavedFailedToast'), description: reason });
+      }).then(fn => {
+        if (mounted) {
+          unlistenFailedRef.current = fn;
+        } else {
+          fn();
+        }
+      });
+    });
+
+    return () => {
+      mounted = false;
+      unlistenRef.current?.();
+      unlistenFailedRef.current?.();
+    };
+  }, [showToast, t]);
   useEffect(() => {
     const handleAccessibilityDenied = () => {
       log.info('Accessibility permission denied during paste');
@@ -1050,7 +1189,9 @@ function App() {
       const llmEnabled = config?.globalModelConfig?.llm?.enabled !== false; // 默认启用
       const currentScene = config?.scenes.find(s => s.id === scene.id);
       const hasPrompt = currentScene?.promptType || currentScene?.customPrompt;
-      const hasLlmProfile = !!(hasGlobalLlm && llmEnabled && hasPrompt);
+      // 「口语决定标点」开启时强制跳过 LLM：避免 LLM 改写口述标点词或自行补标点
+      const spokenPunctuation = config?.spokenPunctuation === true;
+      const hasLlmProfile = !!(hasGlobalLlm && llmEnabled && hasPrompt) && !spokenPunctuation;
       const llmModelId = config?.globalModelConfig?.llm?.model || undefined;
 
       // 获取 skipLlm 标记（双击跳过 LLM）
@@ -1308,8 +1449,9 @@ function App() {
 
       // 如果 LLM 失败或文本过长，先输出原文，药丸保持显示错误状态等待用户确认
       if (llmFailed || llmFailedTextTooLong) {
-        // 输出原文（fallback）
-        const result = await typeTextSafe(recognizedText);
+        // 【口语决定标点】输出前处理文本
+        const finalText = spokenPunctuation ? applySpokenPunctuation(recognizedText) : recognizedText;
+        const result = await typeTextSafe(finalText);
 
         // 历史记录保存
         const currentRecorder = recorderRef.current;
@@ -1317,10 +1459,10 @@ function App() {
         const duration = recordingDurationRef.current || currentRecorder?.lastAudioData?.duration || 0;
         // 重置录音时长
         recordingDurationRef.current = 0;
-        const wordCount = countWords(recognizedText);  // 智能统计：中文按字，英文按词
+        const wordCount = countWords(finalText);  // 智能统计：中文按字，英文按词
         const newRecord = await addHistoryRecord({
           timestamp: Date.now(),
-          content: recognizedText,
+          content: finalText,
           duration: Math.round(duration),
           wordCount,
         });
@@ -1360,9 +1502,12 @@ function App() {
         deliveryResult = await typeTextSafe(llmResult.text);
         // Delivery errors cannot prove nothing was inserted; never retry with raw text.
       } else {
-        // 无 LLM：直接输出预览原文
+        // 无 LLM（含「口语决定标点」模式）：直接输出预览原文
         log.info(`[Segment Transcribe] Delivering preview: ${previewText.length} chars`);
-        deliveryResult = await typeTextSafe(previewText);
+        // 【口语决定标点】输出前处理文本：只保留用户口述的标点，移除自动标点与空格
+        const finalText = spokenPunctuation ? applySpokenPunctuation(previewText) : previewText;
+        if (spokenPunctuation) log.info(`[SpokenPunctuation] "${previewText}" -> "${finalText}"`);
+        deliveryResult = await typeTextSafe(finalText);
       }
 
       // 历史记录保存（根据是否有 LLM 处理决定保存内容）
@@ -1371,7 +1516,9 @@ function App() {
       // 重置录音时长
       recordingDurationRef.current = 0;
       // 如果 LLM 处理成功，保存 LLM 结果；否则保存原始识别文本
-      const historyContent = llmResult.processed && llmResult.text ? llmResult.text : previewText;
+      // 【口语决定标点】保存实际输出的文本，与用户看到的结果一致
+      const rawHistoryContent = llmResult.processed && llmResult.text ? llmResult.text : previewText;
+      const historyContent = spokenPunctuation ? applySpokenPunctuation(rawHistoryContent) : rawHistoryContent;
       const wordCount = countWords(historyContent);  // 智能统计：中文按字，英文按词
       // 如果 LLM 处理成功，保存原始文本用于对比
       const rawContent = llmResult.processed && llmResult.text ? previewText : undefined;
@@ -1486,6 +1633,17 @@ function App() {
 
     log.info(`[HANDLE_SHORTCUT] currentRecorder.isRecording: ${currentRecorder.isRecording}`);
 
+    // 在开始录音的那一刻记住当前输入目标窗口（必须在显示悬浮面板之前捕获，
+    // 否则会捕获到应用自己的窗口）。识别完成后文字会被送回这个窗口。
+    if (!currentRecorder.isRecording && config?.rememberTargetWindow !== false) {
+      try {
+        const captured = await invoke<boolean>('capture_target_window');
+        log.info(`[HANDLE_SHORTCUT] 目标窗口捕获${captured ? '成功' : '失败'}`);
+      } catch (err) {
+        log.error(`[HANDLE_SHORTCUT] 目标窗口捕获异常: ${err}`);
+      }
+    }
+
     // Toggle recording: if not recording, start; if recording, stop
     if (currentRecorder.isRecording) {
       log.info('[HANDLE_SHORTCUT] Stopping recording with optimistic UI...');
@@ -1555,7 +1713,6 @@ function App() {
   }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
   // Register shortcuts for all scenes
-  // Register shortcuts for all scenes
   const { registerShortcutWithResult, setPaused, clearHoldState } = useSceneShortcuts(
     config?.scenes || [],
     handleShortcutTriggered,
@@ -1565,6 +1722,8 @@ function App() {
 
   // Check for shortcut conflict with existing scenes
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
+    // 空快捷键表示该场景未绑定，不参与冲突判断
+    if (!shortcut || !shortcut.trim()) return null;
     if (!config?.scenes) return null;
 
     const scenes = config.scenes;
