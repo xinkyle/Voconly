@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.32] - 2026-12-10
+
+### 新功能
+1. **长按录音模式（Push-to-Talk）**，长按快捷键超过 300ms 自动开始录音，松开后自动停止并输出，实现按住说话的语音输入体验。
+
+---
+
+### New Features
+1. **Push-to-Talk mode** - Long press the shortcut key for more than 300ms to start recording, release to automatically stop and output, enabling a hold-to-speak voice input experience.
+
+===
+
 ## [0.5.31] - 2026-11-26
 
 ### 问题修复
