@@ -1,6 +1,7 @@
-//! Standard Edit delivery avoids the clipboard entirely. Other targets keep a single,
-//! bounded clipboard attempt; its completion is deliberately not called confirmed.
-use super::{InputOutcome, InputStatus};
+//! Delivery paths, best first: native Edit messages and SendInput Unicode never
+//! touch the clipboard; the clipboard path is a bounded compatibility fallback
+//! that makes a best-effort attempt to restore the previous text.
+use super::{InputMethod, InputOutcome, InputStatus};
 use arboard::Clipboard;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 use log::{info, warn};
@@ -24,6 +25,13 @@ const POLL: Duration = Duration::from_millis(10);
 const MAX_VERIFY_UNITS: usize = 1_048_576;
 const EM_GETSEL: u32 = 0x00b0;
 const EM_REPLACESEL: u32 = 0x00c2;
+/// Unicode typing sends a small batch, then pauses briefly so the target can
+/// keep up. Sending thousands of unthrottled events is a common cause of lost
+/// characters in Chromium/Electron editors.
+const UNICODE_BATCH: usize = 24;
+const UNICODE_PAUSE: Duration = Duration::from_millis(4);
+/// Cap work so an accidental multi-megabyte string cannot hang the injection thread.
+const UNICODE_MAX_CHARS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputTarget {
@@ -87,7 +95,18 @@ fn outcome(
     )
 }
 
+/// Backwards-compatible entry point. New callers should use
+/// `insert_text_with_method` so the user's preference is honoured.
 pub fn insert_text(text: &str, target: InputTarget, terminal: bool) -> InputOutcome {
+    insert_text_with_method(text, target, terminal, InputMethod::Unicode)
+}
+
+pub fn insert_text_with_method(
+    text: &str,
+    target: InputTarget,
+    terminal: bool,
+    method: InputMethod,
+) -> InputOutcome {
     if text.is_empty() {
         return outcome(InputStatus::Confirmed, "empty", "", false);
     }
@@ -98,21 +117,25 @@ pub fn insert_text(text: &str, target: InputTarget, terminal: bool) -> InputOutc
         return outcome(InputStatus::NotSubmitted, "none", "target_changed", false);
     }
     info!(
-        "[text_input] target_pid={} foreground={} focus={} class={}",
+        "[text_input] target_pid={} foreground={} focus={} class={} method={:?}",
         target.process,
         target.foreground,
         target.focus,
-        target.class()
+        target.class(),
+        method
     );
-    // Only the documented Unicode Edit control is enabled here. Other classes,
-    // including web editors and RichEdit variants, retain the compatibility path.
+    // Only the documented Unicode Edit control is enabled here. This path never
+    // uses the clipboard regardless of preference, so it stays first.
     if !terminal
         && target.class().eq_ignore_ascii_case("Edit")
         && unsafe { IsWindowUnicode(target.hwnd()).as_bool() }
     {
         return insert_edit(text, target);
     }
-    paste_clipboard(text, target, terminal)
+    match method {
+        InputMethod::Unicode => insert_unicode(text, target, terminal),
+        InputMethod::Clipboard => paste_clipboard(text, target, terminal),
+    }
 }
 
 fn message(target: InputTarget, msg: u32, wp: usize, lp: isize) -> Result<usize, ()> {
@@ -239,6 +262,99 @@ fn insert_edit(text: &str, target: InputTarget) -> InputOutcome {
     }
 }
 
+/// Normalize line endings for keyboard typing. enigo treats '\n' as Return and
+/// ignores '\r', so collapsing CRLF/CR to LF avoids double newlines.
+pub fn typing_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Deliver via SendInput KEYEVENTF_UNICODE (through enigo), which never touches
+/// the clipboard. A modifier being held, or the focus moving mid-flight, aborts
+/// before submitting further characters to avoid combining with user shortcuts.
+fn insert_unicode(text: &str, target: InputTarget, terminal: bool) -> InputOutcome {
+    let method = "unicode_input";
+    let chars: Vec<char> = typing_text(text).chars().collect();
+    if chars.len() > UNICODE_MAX_CHARS {
+        return outcome(InputStatus::NotSubmitted, method, "text_too_long", false);
+    }
+    // A terminal interprets Shift+Insert as paste; for keyboard typing we only
+    // need to ensure no modifier that would alter our keystrokes is held.
+    let other_modifier_down = || {
+        [0x10, 0x11, 0x12, 0x5b, 0x5c]
+            .iter()
+            .any(|key| unsafe { GetAsyncKeyState(*key) } < 0)
+    };
+    if !target.unchanged() || !modifiers_released() || other_modifier_down() {
+        return outcome(
+            InputStatus::NotSubmitted,
+            method,
+            "target_or_modifier_changed",
+            false,
+        );
+    }
+    let mut enigo = match Enigo::new(&Settings::default()) {
+        Ok(enigo) => enigo,
+        Err(_) => {
+            return outcome(InputStatus::NotSubmitted, method, "keyboard_unavailable", false)
+        }
+    };
+    let mut submitted = 0usize;
+    for (index, ch) in chars.iter().enumerate() {
+        if index > 0 && index % UNICODE_BATCH == 0 {
+            thread::sleep(UNICODE_PAUSE);
+            if !target.unchanged() || other_modifier_down() {
+                return outcome(
+                    if submitted == 0 {
+                        InputStatus::NotSubmitted
+                    } else {
+                        InputStatus::Uncertain
+                    },
+                    method,
+                    if submitted == 0 {
+                        "target_or_modifier_changed"
+                    } else {
+                        "interrupted_partial_input"
+                    },
+                    false,
+                );
+            }
+        }
+        let key = if *ch == '\n' {
+            Key::Return
+        } else {
+            Key::Unicode(*ch)
+        };
+        if enigo.key(key, Direction::Click).is_err() {
+            return outcome(
+                if submitted == 0 {
+                    InputStatus::NotSubmitted
+                } else {
+                    InputStatus::Uncertain
+                },
+                method,
+                if submitted == 0 {
+                    "key_submission_failed"
+                } else {
+                    "key_submission_failed_partial"
+                },
+                false,
+            );
+        }
+        submitted += 1;
+    }
+    let _ = terminal; // kept for signature symmetry with the clipboard path
+    info!(
+        "[text_input] unicode_input submitted {} chars, no clipboard involved",
+        submitted
+    );
+    outcome(
+        InputStatus::Submitted,
+        method,
+        "unicode_typing_unverified",
+        false,
+    )
+}
+
 fn modifiers_released() -> bool {
     // Never synthesize key-up events for keys physically held by the user.
     [0x10, 0x11, 0x12, 0x5b, 0x5c]
@@ -275,6 +391,9 @@ fn paste_clipboard(text: &str, target: InputTarget, terminal: bool) -> InputOutc
     };
     let start = Instant::now();
     let initial_sequence = unsafe { GetClipboardSequenceNumber() };
+    // Best-effort backup of the previous *text*. Only plain text is preserved:/r/n    // arboard cannot clone arbitrary formats (images, files, delayed rendering),
+    // and forcing those to render would itself mutate the source clipboard.
+    let backup = clipboard.get_text().ok();
     // Retry only preparation. Once a keystroke is submitted, there is no retry.
     loop {
         if !target.unchanged() {
@@ -411,21 +530,38 @@ fn paste_clipboard(text: &str, target: InputTarget, terminal: bool) -> InputOutc
     let paste = enigo.key(key, Direction::Click);
     thread::sleep(Duration::from_millis(30));
     let release = enigo.key(modifier, Direction::Release);
-    // Keep the result in the clipboard. Restoring after an arbitrary 300ms can
-    // erase a failed paste's recovery copy or race a slow target's eventual read.
     if paste.is_err() || release.is_err() {
-        outcome(
+        // Submission failed: leave the recognized text in the clipboard as the
+        // recovery copy so the user can paste it manually.
+        return outcome(
             InputStatus::Uncertain,
             method,
             "paste_submission_failed",
             true,
-        )
-    } else {
-        outcome(
-            InputStatus::Submitted,
-            method,
-            "paste_sent_unverified",
-            true,
-        )
+        );
     }
+
+    // Best-effort restore. Give the target a brief window to read the clipboard,
+    // then put back the previous *text* if nothing else has touched it. If the
+    // sequence changed, someone (the target or the user) wrote new content —
+    // never overwrite that. Non-text originals are left alone: arboard cannot
+    // clone them without forcing delayed rendering, which mutates the source.
+    if let Some(previous) = backup.as_ref() {
+        thread::sleep(QUIET_TIME);
+        if unsafe { GetClipboardSequenceNumber() } == sequence {
+            match clipboard.set_text(previous) {
+                Ok(()) => info!("[text_input] clipboard text restored"),
+                Err(_) => warn!("[text_input] clipboard restore failed; recognized text kept"),
+            }
+        } else {
+            info!("[text_input] clipboard changed by target/user; skip restore");
+        }
+    }
+
+    outcome(
+        InputStatus::Submitted,
+        method,
+        "paste_sent_unverified",
+        true,
+    )
 }
