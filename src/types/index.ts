@@ -114,6 +114,13 @@ export interface Scene {
   promptType?: string;
   /** 场景专属自定义提示词（可选，优先于 promptType） */
   customPrompt?: string;
+  /**
+   * 误按键兼容：为容易误按成快捷键的键提供一个「备用触发键」（如主快捷键 ` 误按成 Tab）。
+   * 仅在「长按说话」(hold) 模式生效：短按该键完全保持其本职工作（不拦截），
+   * 只有持续按住超过阈值才触发本场景录音，松开结束。tap 模式完全忽略此字段。
+   * 存储的键名与快捷键一致（Backquote / Tab / KeyA ...）。
+   */
+  compatibleKey?: string;
 }
 
 // 应用配置
@@ -169,6 +176,24 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 是否记住按下快捷键那一刻的输入窗口，识别完成后把文字送回该窗口（默认 true） */
+  rememberTargetWindow?: boolean;
+  /** 注入文字后的焦点位置：'target' 留在目标窗口（默认）；'previous' 切回注入前的窗口 */
+  focusAfterInput?: 'target' | 'previous';
+  /** 由用户口语决定标点：只保留口述的标点词，移除自动标点与空格；开启时跳过 LLM 润色（默认 false） */
+  spokenPunctuation?: boolean;
+  /** 录音交互方式：'tap' 按一下开始/再按一下结束（默认）；'hold' 按住说话，松开停止并显示文字 */
+  interactionMode?: 'tap' | 'hold';
+  /** 用户自定义用户数据目录路径（绝对路径）；为空时使用默认目录 */
+  userDataDir?: string;
+  /** 用户自定义模型目录路径（绝对路径，已含 models 子目录）；为空时使用 exe 同级 models */
+  modelsDir?: string;
+  /** 【录音自动保存】录音文件存放目录（绝对路径）；为空时使用默认目录 User Data\recordings */
+  recordingSaveDir?: string;
+  /** 【录音自动保存】音频格式：none 不保存（默认）/ wav / flac / ogg / mp3 */
+  recordingAudioFormat?: 'none' | 'wav' | 'flac' | 'ogg' | 'mp3';
+  /** 【控制浮条】状态条是否可见（默认 true） */
+  controlBarVisible?: boolean;
 }
 
 // 麦克风设备

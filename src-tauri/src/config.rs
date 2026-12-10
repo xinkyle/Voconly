@@ -392,6 +392,10 @@ pub struct Scene {
     /// 场景专属自定义提示词（可选，优先于 promptType）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_prompt: Option<String>,
+    /// 误按键兼容：长按此键等同触发本场景快捷键（仅长按说话模式生效）
+    /// 短按保持该键本职工作，只有持续按住超过阈值才触发录音
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatible_key: Option<String>,
 }
 
 /// 预览窗口高度档位
@@ -522,6 +526,60 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 是否记住按下快捷键那一刻的输入窗口，识别完成后把文字送回该窗口。
+    /// 默认 true。关闭时沿用旧行为：注入到当前前台窗口。
+    #[serde(default = "default_true")]
+    pub remember_target_window: bool,
+    /// 文字注入后的焦点位置："target" 留在目标窗口（默认）；"previous" 切回注入前的窗口。
+    #[serde(default = "default_focus_after_input")]
+    pub focus_after_input: String,
+    /// 由用户口语决定标点输入：只保留用户口述的标点词，移除识别引擎自动生成的标点与空格。
+    /// 开启时跳过 LLM 润色（避免 LLM 改写口述词或自行补标点）。默认 false。
+    #[serde(default)]
+    pub spoken_punctuation: bool,
+    /// 录音交互方式：
+    /// "tap"  - 按一下快捷键开始录音，说完后再按一下结束录音（默认，兼容旧版行为）
+    /// "hold" - 按住快捷键说话，松开停止录音并显示识别文字
+    #[serde(default = "default_interaction_mode")]
+    pub interaction_mode: String,
+    /// 用户自定义用户数据目录路径（绝对路径）
+    /// 为空时使用默认目录 %LOCALAPPDATA%\Voconly\User Data
+    /// 实际路径由 paths::user_data_dir() 读取引导文件解析，此字段仅作为配置记录
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_user_data_dir: Option<String>,
+    /// 用户自定义模型目录（绝对路径，已包含 models 子目录）
+    /// 为空时使用默认目录：exe 同级的 models（便携版即安装目录）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_models_dir: Option<String>,
+    /// 【录音自动保存】录音文件存放目录（绝对路径）
+    /// 为空时使用默认目录 %LOCALAPPDATA%\Voconly\User Data\recordings
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_save_dir: Option<String>,
+    /// 【录音自动保存】音频格式：none（不保存，默认）/ wav / flac / ogg / mp3
+    /// none 表示不保存录音文件；其余格式在每次录音结束（正常停止）时写入一个音频文件
+    /// flac/ogg/mp3 优先用 ffmpeg 编码（D:\DevEnv\ffmpeg 或系统 PATH），
+    /// ffmpeg 不可用时：flac 降级为原生编码，ogg/mp3 降级为 wav
+    /// 兼容旧配置：旧版 recording_save_enabled=true 且无格式时，默认按 wav 保存
+    #[serde(default = "default_recording_audio_format")]
+    pub recording_audio_format: String,
+    /// 【控制浮条】状态条是否可见（默认显示）
+    #[serde(default = "default_true")]
+    pub control_bar_visible: bool,
+}
+
+/// 默认录音保存格式：none（不保存录音文件）
+fn default_recording_audio_format() -> String {
+    "none".to_string()
+}
+
+/// 默认文字注入后焦点停留位置：留在目标窗口
+fn default_focus_after_input() -> String {
+    "target".to_string()
+}
+
+/// 默认录音交互方式：按一下开始/再按一下结束（兼容旧版行为）
+fn default_interaction_mode() -> String {
+    "tap".to_string()
 }
 
 /// 默认输出文字脚本
@@ -576,6 +634,7 @@ impl Default for AppConfig {
                     auto_type: true,
                     prompt_type: "lightPolish".to_string(),
                     custom_prompt: None,
+                    compatible_key: None,
                 },
                 Scene {
                     id: "2".to_string(),
@@ -588,6 +647,7 @@ impl Default for AppConfig {
                     auto_type: true,
                     prompt_type: "professionalPolish".to_string(),
                     custom_prompt: None,
+                    compatible_key: None,
                 },
             ],
             auto_start: Some(true), // 默认开启开机自启
@@ -616,6 +676,15 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            remember_target_window: true, // 默认记住触发时的输入窗口
+            focus_after_input: default_focus_after_input(), // 默认注入后留在目标窗口
+            spoken_punctuation: false, // 默认关闭：沿用现有标点/空格机制
+            interaction_mode: default_interaction_mode(), // 默认按一下开始/再按一下结束
+            custom_user_data_dir: None, // 默认使用默认用户数据目录
+            custom_models_dir: None,    // 默认使用 exe 同级的 models 目录
+            recording_save_dir: None,      // 默认保存到 User Data\recordings
+            recording_audio_format: default_recording_audio_format(), // 默认 none（不保存）
+            control_bar_visible: default_true(), // 控制浮条默认显示
         }
     }
 }
@@ -623,6 +692,120 @@ impl Default for AppConfig {
 /// Get the config file path
 pub fn get_config_path() -> Result<PathBuf, String> {
     config_file_path()
+}
+
+/// 解析配置中的自定义用户数据目录（无副作用，供 paths.rs 调用）
+/// 仅当 custom_user_data_dir 为有效绝对路径且目录存在时返回 Some
+///
+/// ⚠️ 必须读**默认目录**下的引导配置，不能走 config_file_path()：
+/// 后者依赖 user_data_dir()，会反过来调用本函数造成无限递归（启动栈溢出）。
+pub fn resolve_config_user_data_dir() -> Option<PathBuf> {
+    let config_path = crate::paths::bootstrap_config_file_path().ok()?;
+    if !config_path.exists() {
+        return None;
+    }
+    let content = fs::read_to_string(&config_path).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let custom = config.get("customUserDataDir")?.as_str()?.trim().to_string();
+    if custom.is_empty() {
+        return None;
+    }
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(custom));
+    if path.is_absolute() && path.is_dir() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 应用「下次启动生效」的待定模型目录
+///
+/// 启动最早期调用一次（早于模型扫描）：把配置里的 pendingModelsDir
+/// 提升为 customModelsDir 并清空 pending。
+pub fn apply_pending_models_dir() {
+    let Ok(config_path) = config_file_path() else {
+        return;
+    };
+    let Ok(content) = fs::read_to_string(&config_path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return;
+    };
+
+    let pending = value
+        .get("pendingModelsDir")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
+    let Some(pending) = pending else { return };
+    if pending.is_empty() {
+        return;
+    }
+
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(&pending));
+    if path.is_absolute() && path.is_dir() {
+        value["customModelsDir"] = serde_json::json!(path.to_string_lossy().to_string());
+    }
+    value["pendingModelsDir"] = serde_json::Value::Null;
+
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        if let Err(e) = fs::write(&config_path, text) {
+            eprintln!("[apply_pending_models_dir] write failed: {}", e);
+        }
+    }
+}
+
+/// 配置中记录的模型目录（已规范化，仅供启动时设置覆盖）
+pub fn resolve_config_models_dir(config: &AppConfig) -> Option<PathBuf> {
+    let raw = config.custom_models_dir.as_ref()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(raw));
+    if path.is_absolute() && path.is_dir() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 应用「下次启动生效」的待定用户数据目录
+///
+/// 启动最早期调用一次（必须早于日志/配置/模型路径解析）：
+/// bootstrap 配置里若有 pendingUserDataDir，就把它提升为 customUserDataDir 并清空 pending。
+pub fn apply_pending_user_data_dir() {
+    let Ok(bootstrap) = crate::paths::bootstrap_config_file_path() else {
+        return;
+    };
+    let Ok(content) = fs::read_to_string(&bootstrap) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return;
+    };
+
+    let pending = value
+        .get("pendingUserDataDir")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+
+    let Some(pending) = pending else { return };
+    if pending.is_empty() {
+        return;
+    }
+
+    let path = crate::paths::strip_verbatim_prefix(PathBuf::from(&pending));
+    if path.is_absolute() && path.is_dir() {
+        value["customUserDataDir"] = serde_json::json!(path.to_string_lossy().to_string());
+    }
+    value["pendingUserDataDir"] = serde_json::Value::Null;
+
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        if let Err(e) = fs::write(&bootstrap, text) {
+            eprintln!("[apply_pending_user_data_dir] write failed: {}", e);
+        }
+    }
 }
 
 /// 配置加载结果
@@ -746,8 +929,24 @@ pub fn load_config() -> Result<LoadConfigResult, String> {
     // 数据迁移：添加新场景（optimizePrompt）
     let migrated_scenes = migrate_add_optimize_prompt_scene(&mut config);
 
+    // 数据迁移：旧版 recordingSaveEnabled 迁移为 recordingAudioFormat
+    // 旧配置只有 recordingSaveEnabled=true（无格式或格式为 none）→ 迁移为 wav
+    let migrated_recording_save = {
+        let old_enabled = serde_json::from_str::<serde_json::Value>(&content)
+            .ok()
+            .and_then(|v| v.get("recordingSaveEnabled").and_then(|x| x.as_bool()))
+            .unwrap_or(false);
+        let format_is_none = config.recording_audio_format == "none";
+        if old_enabled && format_is_none {
+            config.recording_audio_format = "wav".to_string();
+            true
+        } else {
+            false
+        }
+    };
+
     // 如果发生了迁移，保存配置文件
-    if migrated_model_refs || migrated_prompt_types || migrated_llm_config || migrated_scenes {
+    if migrated_model_refs || migrated_prompt_types || migrated_llm_config || migrated_scenes || migrated_recording_save {
         log::info!("[Config] Migration occurred, saving updated config");
         let config_content = serde_json::to_string_pretty(&config)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
@@ -952,6 +1151,7 @@ fn migrate_add_optimize_prompt_scene(config: &mut AppConfig) -> bool {
         auto_type: true,
         prompt_type: "optimizePrompt".to_string(),
         custom_prompt: None,
+        compatible_key: None,
     };
 
     config.scenes.push(new_scene);
@@ -1028,12 +1228,18 @@ pub fn save_config(
     log::info!("[save_config] Scenes: {:?}", config.scenes);
 
     // 保留内存中的 custom_asr_model_dirs（前端不维护这个字段）
-    let custom_dirs = {
+    // 【控制浮条】control_bar_visible 由 set_control_bar_visible 命令权威管理，
+    // 前端主窗口的 config state 可能陈旧（例如控制条右键隐藏后主窗口未同步），
+    // 若用陈旧值写回会覆盖用户刚才的隐藏选择。这里始终以内存中的值为准。
+    let (custom_dirs, memory_control_bar_visible) = {
         let memory_config = app_services
             .config
             .lock()
             .map_err(|e| format!("Failed to lock config: {}", e))?;
-        memory_config.custom_asr_model_dirs.clone()
+        (
+            memory_config.custom_asr_model_dirs.clone(),
+            memory_config.control_bar_visible,
+        )
     };
 
     // 如果前端传递的配置没有自定义目录，使用内存中的值
@@ -1045,6 +1251,8 @@ pub fn save_config(
         );
         config.custom_asr_model_dirs = custom_dirs;
     }
+    // 控制条可见性始终以内存（权威）为准，防止前端陈旧值覆盖隐藏/显示选择
+    config.control_bar_visible = memory_control_bar_visible;
 
     // Use the internal helper function
     save_config_internal(&config, &app_services)?;

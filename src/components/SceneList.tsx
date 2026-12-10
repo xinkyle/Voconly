@@ -42,6 +42,8 @@ export default function SceneList({
 
   // For inline editing
   const [listeningShortcut, setListeningShortcut] = useState<string | null>(null); // scene id
+  // 【误按键兼容】正在录入兼容键的场景 id（与主快捷键录入互斥）
+  const [listeningCompatibleFor, setListeningCompatibleFor] = useState<string | null>(null);
   const [customPresets, setCustomPresets] = useState<Record<string, string>>({});
 
   // 组合键录制状态
@@ -199,6 +201,9 @@ export default function SceneList({
 
     log.debug(`[handleShortcutClick] 开始录制快捷键，sceneId=${scene.id}`);
 
+    // 取消兼容键录入，保持两种录入互斥
+    setListeningCompatibleFor(null);
+
     // 立即暂停全局快捷键监听（同步操作，避免 keyhook 在 useEffect 执行前捕获按键）
     // 注意：必须在设置 listeningShortcut 之前暂停
     if (setPaused) {
@@ -231,6 +236,86 @@ export default function SceneList({
       setPausedRef.current?.(false);
     }, 10000);
   }, [isRecording, setPaused]);
+
+  // 【误按键兼容】校验兼容键是否与已有主快捷键/其它兼容键冲突
+  // 兼容键只接受单键（不含组合），需与主快捷键的最后一个键及所有兼容键都不同
+  const checkCompatibleConflict = useCallback((key: string, excludeSceneId?: string): string | null => {
+    for (const scene of localScenes) {
+      if (scene.compatibleKey === key && scene.id !== excludeSceneId) {
+        return t('sceneList.compatibleConflictKey', { key });
+      }
+      if (scene.shortcut?.trim()) {
+        const parts = scene.shortcut.split('+').map(s => s.trim()).filter(Boolean);
+        const mainKey = parts[parts.length - 1];
+        if (mainKey === key) {
+          return t('sceneList.compatibleConflictShortcut', { key });
+        }
+      }
+    }
+    return null;
+  }, [localScenes, t]);
+
+  // 【误按键兼容】开始录入兼容键（与主快捷键录入互斥）
+  const handleCompatibleClick = useCallback((scene: Scene) => {
+    if (isRecording) {
+      log.warn('Cannot change compatible key while recording');
+      return;
+    }
+    // 先取消主快捷键录入
+    setListeningShortcut(null);
+    if (setPaused) setPaused(true);
+    setPausedRef.current?.(true);
+
+    if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+    setListeningCompatibleFor(scene.id);
+    listeningTimeoutRef.current = setTimeout(() => {
+      setListeningCompatibleFor(null);
+      setPausedRef.current?.(false);
+    }, 10000);
+  }, [isRecording, setPaused]);
+
+  // 【误按键兼容】清除兼容键
+  const handleClearCompatible = useCallback((sceneId: string) => {
+    if (isRecording) return;
+    const newScenes = localScenes.map(s => s.id === sceneId ? { ...s, compatibleKey: undefined } : s);
+    setLocalScenes(newScenes);
+    if (onSave) onSave(newScenes);
+    log.info(`[SceneList] 已清除场景 ${sceneId} 的兼容键`);
+  }, [isRecording, localScenes, onSave]);
+
+  // 取消场景快捷键：保留场景但解除按键绑定
+  const handleClearShortcut = useCallback((sceneId: string) => {
+    if (isRecording) {
+      log.warn('Cannot clear shortcut while recording');
+      return;
+    }
+
+    const scene = localScenes.find(s => s.id === sceneId);
+    if (!scene || !scene.shortcut) return;
+
+    const newScenes = localScenes.map(s =>
+      s.id === sceneId ? { ...s, shortcut: '' } : s
+    );
+    setLocalScenes(newScenes);
+
+    // 若正好在录制该场景的快捷键，先取消录制并恢复全局监听
+    if (listeningShortcut === sceneId) {
+      if (listeningTimeoutRef.current) {
+        clearTimeout(listeningTimeoutRef.current);
+        listeningTimeoutRef.current = null;
+      }
+      setListeningShortcut(null);
+      setPressedModifiers([]);
+      pressedModifiersRef.current = [];
+      setPausedRef.current?.(false);
+    }
+
+    // 保存后会由 useSceneShortcuts 重新注册（空快捷键会被跳过）
+    if (onSave) {
+      onSave(newScenes);
+    }
+    log.info(`[SceneList] 已取消场景 ${sceneId} 的快捷键: ${scene.shortcut}`);
+  }, [isRecording, localScenes, listeningShortcut, onSave]);
 
   // 修饰键列表（DOM 事件中 e.key 的可能值）
   const MODIFIER_KEYS = ['Control', 'Shift', 'Alt', 'Meta'];
@@ -268,6 +353,62 @@ export default function SceneList({
 
   // Keydown handler for shortcut capture
   const handleKeyDown = useCallback(async (e: KeyboardEvent) => {
+    // 【误按键兼容】兼容键录入分支：只接受单键，不支持组合键
+    if (listeningCompatibleFor) {
+      e.preventDefault();
+      e.stopPropagation();
+      log.debug(`[SceneList handleKeyDown] 兼容键录入: key=${e.key}, code=${e.code}`);
+
+      if (e.key === 'Escape') {
+        setListeningCompatibleFor(null);
+        if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+        if (setPaused) setPaused(false);
+        setPausedRef.current?.(false);
+        return;
+      }
+
+      // 修饰键按下时提示：兼容键仅支持单键，组合键无意义
+      if (isModifierKey(e.key)) {
+        setShortcutError({
+          shortcut: e.key,
+          errorType: 'unsupported',
+          errorMessage: t('sceneList.compatibleComboUnsupported'),
+        });
+        setListeningCompatibleFor(null);
+        if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+        if (setPaused) setPaused(false);
+        setPausedRef.current?.(false);
+        return;
+      }
+
+      const mainKey = extractShortcutFromEvent(e);
+      if (!mainKey) return;
+
+      const conflict = checkCompatibleConflict(mainKey, listeningCompatibleFor);
+      if (conflict) {
+        setShortcutError({
+          shortcut: mainKey,
+          errorType: 'occupied',
+          errorMessage: conflict,
+        });
+        setListeningCompatibleFor(null);
+        if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+        if (setPaused) setPaused(false);
+        setPausedRef.current?.(false);
+        return;
+      }
+
+      const newScenes = localScenes.map(s => s.id === listeningCompatibleFor ? { ...s, compatibleKey: mainKey } : s);
+      setLocalScenes(newScenes);
+      if (onSave) onSave(newScenes);
+      setListeningCompatibleFor(null);
+      if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+      if (setPaused) setPaused(false);
+      setPausedRef.current?.(false);
+      log.info(`[SceneList] 已为场景 ${listeningCompatibleFor} 设置兼容键: ${mainKey}`);
+      return;
+    }
+
     if (!listeningShortcut) return;
 
     log.debug(`[SceneList handleKeyDown] 按键事件: key=${e.key}, code=${e.code}, location=${e.location}`);
@@ -398,10 +539,12 @@ export default function SceneList({
       setPaused(false);
     }
     setPausedRef.current?.(false);
-  }, [listeningShortcut, localScenes, checkConflict, onSave, tryRegisterShortcut, setPaused]);
+  }, [listeningShortcut, listeningCompatibleFor, localScenes, checkConflict, checkCompatibleConflict, onSave, tryRegisterShortcut, setPaused, t]);
 
   // Keyup handler - 清除修饰键状态，并在所有修饰键松开时保存快捷键
   const handleKeyUp = useCallback(async (e: KeyboardEvent) => {
+    // 兼容键在 keydown 即完成录入，keyup 不参与
+    if (listeningCompatibleFor) return;
     if (!listeningShortcut) return;
 
     // 修饰键释放时，从列表中移除
@@ -503,16 +646,25 @@ export default function SceneList({
   }, [listeningShortcut, localScenes, checkConflict, onSave, tryRegisterShortcut, setPaused]);
 
   // Attach global keydown/keyup listener when in listening mode
+  // 【误按键兼容】主快捷键录入(listeningShortcut)与兼容键录入(listeningCompatibleFor)
+  // 共用同一套 keydown/keyup 捕获（handleKeyDown 内部分流），所以这里任一处于录入态
+  // 都必须挂上监听器，否则兼容键等待时按键事件根本进不来。
   useEffect(() => {
-    if (listeningShortcut) {
+    if (listeningShortcut || listeningCompatibleFor) {
+      // 录入菜单键（Apps/ContextMenu）时，浏览器会紧接着弹出右键菜单，需要一并拦掉
+      const preventContextMenu = (e: MouseEvent) => {
+        e.preventDefault();
+      };
       window.addEventListener('keydown', handleKeyDown, true);
       window.addEventListener('keyup', handleKeyUp, true);
+      window.addEventListener('contextmenu', preventContextMenu, true);
       return () => {
         window.removeEventListener('keydown', handleKeyDown, true);
         window.removeEventListener('keyup', handleKeyUp, true);
+        window.removeEventListener('contextmenu', preventContextMenu, true);
       };
     }
-  }, [listeningShortcut, handleKeyDown, handleKeyUp]);
+  }, [listeningShortcut, listeningCompatibleFor, handleKeyDown, handleKeyUp]);
 
   // Render scene list
   const renderSceneList = () => (
@@ -584,6 +736,11 @@ export default function SceneList({
                           {pressedModifiers.length > 0 ? formatPressedModifiers() : t('sceneList.pressKey')}
                         </span>
                       </>
+                    ) : !scene.shortcut ? (
+                      // 未绑定快捷键：保留场景，但不参与监听
+                      <span className="text-[11px] font-normal text-gray-400">
+                        {t('sceneList.noShortcut')}
+                      </span>
                     ) : prefix ? (
                       // 有前缀（左/右修饰键）：前缀小字，主键名大字
                       <div className="flex flex-col items-center leading-tight">
@@ -595,6 +752,46 @@ export default function SceneList({
                       main
                     )}
                   </button>
+
+                  {/* 【误按键兼容】兼容键录入键帽 */}
+                  {scene.shortcut && (
+                    <div className="relative shrink-0">
+                      <button
+                        onClick={() => !isRecording && handleCompatibleClick(scene)}
+                        disabled={isRecording}
+                        className={`h-[38px] px-2.5 rounded-lg text-xs font-mono transition-all duration-200 flex items-center justify-center gap-1 min-w-[64px] ${
+                          listeningCompatibleFor === scene.id
+                            ? 'bg-emerald-100 text-emerald-700 animate-pulse ring-2 ring-emerald-300'
+                            : isRecording
+                            ? 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                            : scene.compatibleKey
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-gray-50 text-gray-400 border border-dashed border-gray-300 hover:bg-gray-100 hover:text-gray-600'
+                        }`}
+                        title={isRecording ? t('sceneList.cannotChangeWhileRecording') : t('sceneList.compatibleKeyTitle')}
+                      >
+                        {listeningCompatibleFor === scene.id ? (
+                          <span className="whitespace-nowrap text-[11px]">{t('sceneList.pressKey')}</span>
+                        ) : scene.compatibleKey ? (
+                          (() => {
+                            const { main } = parseShortcutForDisplay(scene.compatibleKey, t);
+                            return <span>{main}</span>;
+                          })()
+                        ) : (
+                          <span className="whitespace-nowrap text-[11px]">+{t('sceneList.compatibleKeyShort')}</span>
+                        )}
+                      </button>
+                      {scene.compatibleKey && !isRecording && (
+                        <button
+                          onClick={() => handleClearCompatible(scene.id)}
+                          className="absolute -top-1.5 -right-1.5 w-4 h-4 flex items-center justify-center rounded-full bg-gray-100 text-gray-400 hover:bg-red-500 hover:text-white transition-colors text-[11px] leading-none shadow-sm"
+                          title={t('sceneList.clearCompatibleKey')}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {/* Scene Name + Description */}
                   <div className="flex-1">
@@ -634,8 +831,18 @@ export default function SceneList({
                   </button>
                 </div>
 
-                {/* Right side: Delete Button */}
-                <div className="flex items-center">
+                {/* Right side: Clear shortcut / Delete */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => handleClearShortcut(scene.id)}
+                    disabled={!scene.shortcut || isRecording}
+                    className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-400"
+                    title={isRecording ? t('sceneList.cannotChangeWhileRecording') : t('sceneList.clearShortcut')}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 20.25c4.97 0 9-4.03 9-9s-4.03-9-9-9-9 4.03-9 9 4.03 9 9 9zM9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5" />
+                    </svg>
+                  </button>
                   <button
                     onClick={() => handleDelete(scene.id)}
                     className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all duration-200"
@@ -663,6 +870,9 @@ export default function SceneList({
           <div className="ml-3">
             <p className="text-sm text-gray-700">
               {t('sceneList.hint')}
+            </p>
+            <p className="text-sm text-gray-500 mt-1.5">
+              {t('sceneList.compatibleHint')}
             </p>
           </div>
         </div>

@@ -25,6 +25,7 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
   const [previewHeight, setPreviewHeight] = useState<PreviewHeight>(config.previewHeight ?? 'low');
   const [asrIdleTimeout, setAsrIdleTimeout] = useState<number>(config.asrIdleTimeoutSeconds ?? 300);
   const [outputScript, setOutputScript] = useState<OutputScript>((config.outputScript as OutputScript) ?? 'zh-CN');
+  const [interactionMode, setInteractionMode] = useState<'tap' | 'hold'>(config.interactionMode ?? 'tap');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +48,9 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     setSelectedMic(config.defaultMicrophone || '');
     setAsrIdleTimeout(config.asrIdleTimeoutSeconds ?? 300);
     setOutputScript(config.outputScript ?? 'zh-CN');
+    setInteractionMode(config.interactionMode ?? 'tap');
     setLoading(false);
-  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript]);
+  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript, config.interactionMode]);
 
   // Load microphones and log dir on mount
   useEffect(() => {
@@ -180,6 +182,13 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
   const handleOutputScriptChange = (script: OutputScript) => {
     setOutputScript(script);
     const newConfig = { ...config, outputScript: script };
+    onSave(newConfig);
+  };
+
+  const handleInteractionModeToggle = (enabled: boolean) => {
+    const mode: 'tap' | 'hold' = enabled ? 'hold' : 'tap';
+    setInteractionMode(mode);
+    const newConfig = { ...config, interactionMode: mode };
     onSave(newConfig);
   };
 
@@ -318,6 +327,35 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
             />
           </div>
         )}
+
+        {/* 录音交互方式 */}
+        <div className={`flex items-center justify-between p-3 rounded-xl border border-gray-100 transition-all duration-200 ${
+          interactionMode === 'hold' ? 'bg-gray-100' : 'bg-white hover:bg-gray-50'
+        }`}>
+          <div className="flex items-center">
+            <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3">
+              <svg className={`w-4 h-4 ${interactionMode === 'hold' ? 'text-gray-900' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.636 5.636a5 5 0 017.072 0M5.636 18.364a9 9 0 010-12.728M12 12h.01" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-gray-900">{t('settings.system.interactionMode')}</p>
+              <p className="text-xs text-gray-500">{t('settings.system.interactionModeDesc')}</p>
+            </div>
+          </div>
+          <button
+            onClick={() => handleInteractionModeToggle(interactionMode !== 'hold')}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-gray-700 focus:ring-offset-2 ${
+              interactionMode === 'hold' ? 'bg-gray-700' : 'bg-gray-200'
+            } cursor-pointer`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                interactionMode === 'hold' ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
 
         {/* Check updates setting */}
         <div className={`flex items-center justify-between p-3 rounded-xl border border-gray-100 transition-all duration-200 ${
