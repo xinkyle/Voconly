@@ -10,6 +10,28 @@ pub enum InputStatus {
     Uncertain,
 }
 
+/// How recognized text is delivered to the target window.
+///
+/// `Unicode` uses SendInput with KEYEVENTF_UNICODE and never touches the system
+/// clipboard. `Clipboard` keeps the legacy copy-then-paste path (with a
+/// best-effort restore of the previous text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMethod {
+    Unicode,
+    Clipboard,
+}
+
+impl InputMethod {
+    /// Unknown/legacy values fall back to Unicode (the non-destructive path).
+    pub fn parse(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("clipboard") {
+            InputMethod::Clipboard
+        } else {
+            InputMethod::Unicode
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputOutcome {

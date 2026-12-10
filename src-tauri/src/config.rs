@@ -522,6 +522,15 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 文字注入方式："unicode" 用 SendInput 逐字输入、完全不碰剪贴板（默认）；
+    /// "clipboard" 沿用复制再粘贴的兼容路径（会尽力恢复原剪贴板文本）。
+    #[serde(default = "default_text_input_method")]
+    pub text_input_method: String,
+}
+
+/// 默认文字注入方式：Unicode 键盘输入（不覆盖剪贴板）
+fn default_text_input_method() -> String {
+    "unicode".to_string()
 }
 
 /// 默认输出文字脚本
@@ -616,6 +625,7 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            text_input_method: default_text_input_method(), // 默认 Unicode 输入，不动剪贴板
         }
     }
 }

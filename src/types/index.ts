@@ -169,6 +169,8 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 文字注入方式：'unicode' 用 SendInput 逐字输入、不覆盖剪贴板（默认）；'clipboard' 复制再粘贴（兼容模式） */
+  textInputMethod?: 'unicode' | 'clipboard';
 }
 
 // 麦克风设备
