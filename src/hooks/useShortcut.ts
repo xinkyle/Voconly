@@ -87,6 +87,10 @@ function normalizeKeyName(key: string): string {
     'shift': 'Shift',
     'leftshift': 'LeftShift',
     'rightshift': 'RightShift',
+    // 菜单键（右键菜单键）
+    'apps': 'Apps',
+    'contextmenu': 'Apps',
+    'menu': 'Apps',
   };
 
   const lowerKey = key.toLowerCase();
@@ -154,6 +158,11 @@ function convertDomEventToKeyName(e: KeyboardEvent, isMac: boolean): string | nu
   }
   if (e.code === 'MetaRight') {
     return isMac ? 'RightCmd' : 'RightWindows';
+  }
+
+  // 菜单键（右键菜单键 / Apps）
+  if (e.code === 'ContextMenu' || e.key === 'ContextMenu') {
+    return 'Apps';
   }
 
   // 功能键
@@ -663,6 +672,12 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
   // 注册快捷键
   const registerShortcut = useCallback(async (shortcut: string, sceneId: string) => {
+    // 空快捷键表示该场景未绑定快捷键，不参与监听与拦截
+    if (!shortcut || !shortcut.trim()) {
+      log.debug(`[registerShortcut] 场景 ${sceneId} 未设置快捷键，跳过注册`);
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
 
@@ -714,6 +729,12 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     shortcut: string,
     sceneId: string
   ): Promise<RegistrationResult> => {
+    // 空快捷键表示该场景未绑定快捷键，不参与监听与拦截
+    if (!shortcut || !shortcut.trim()) {
+      log.debug(`[registerShortcutWithResult] 场景 ${sceneId} 未设置快捷键，跳过注册`);
+      return { success: true };
+    }
+
     setIsLoading(true);
     setError(null);
 
@@ -780,14 +801,18 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     // 【修复】清空相关键集合
     relevantKeysRef.current.clear();
 
-    // 清除拦截规则
-    try {
-      const { commands } = await import('@tauri-keyhook');
-      await commands.clearBlockRule();
-      log.info(`[unregisterAllShortcuts] 已清除拦截规则`);
-    } catch (err) {
-      log.error(`[unregisterAllShortcuts] 清除拦截规则失败: ${err}`);
-    }
+    // 清除拦截规则：与注册共用同一串行队列，避免"先清后注册"被旧请求反过来覆盖
+    const update = blockRuleQueueRef.current.then(async () => {
+      try {
+        const { commands } = await import('@tauri-keyhook');
+        await commands.clearBlockRule();
+        log.info(`[unregisterAllShortcuts] 已清除拦截规则`);
+      } catch (err) {
+        log.error(`[unregisterAllShortcuts] 清除拦截规则失败: ${err}`);
+      }
+    });
+    blockRuleQueueRef.current = update;
+    await update;
 
     log.debug('所有快捷键已注销');
     setIsLoading(false);
@@ -1022,7 +1047,7 @@ export function useSceneShortcuts(
   const registerAllScenes = useCallback(async () => {
     await unregisterAllShortcuts();
 
-    const enabledScenes = scenes.filter((scene) => scene.enabled);
+    const enabledScenes = scenes.filter((scene) => scene.enabled && scene.shortcut?.trim());
     for (const scene of enabledScenes) {
       try {
         await registerShortcut(scene.shortcut, scene.id);
@@ -1034,6 +1059,9 @@ export function useSceneShortcuts(
 
   // Check for shortcut conflicts with existing scenes
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
+    // 空快捷键（未绑定）不参与冲突判断
+    if (!shortcut || !shortcut.trim()) return null;
+
     // Check if shortcut is already registered in our list
     const existingScene = scenes.find(
       (s) => s.shortcut === shortcut && s.id !== excludeSceneId && s.enabled
@@ -1053,7 +1081,7 @@ export function useSceneShortcuts(
       // Use IIFE to handle async operation
       (async () => {
         await unregisterAllShortcuts();
-        const enabledScenes = scenes.filter((scene) => scene.enabled);
+        const enabledScenes = scenes.filter((scene) => scene.enabled && scene.shortcut?.trim());
         for (const scene of enabledScenes) {
           try {
             await registerShortcut(scene.shortcut, scene.id);

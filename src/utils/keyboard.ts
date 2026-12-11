@@ -16,6 +16,7 @@ const WINDOWS_KEY_MAP: Record<number, string> = {
   0xA5: 'RightAlt',       // 165
   0x5B: 'LeftWindows',    // 91
   0x5C: 'RightWindows',   // 92
+  0x5F: 'Apps',           // 95 菜单键（右键菜单键，rdev 报为 Unknown(95)）
 
   // 数字键 0-9 (主键盘上方)
   0x30: 'Digit0',         // 48
@@ -194,7 +195,7 @@ export function mapKeycodeToShortcut(keycode: string, rawCode: number, isMac: bo
   // 特殊键
   if (['Backspace', 'Tab', 'Enter', 'Escape', 'Space',
        'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown',
-       'PageUp', 'PageDown', 'Home', 'End'].includes(keycode)) {
+       'PageUp', 'PageDown', 'Home', 'End', 'Apps'].includes(keycode)) {
     return keycode;
   }
 
@@ -308,6 +309,7 @@ export function getKeycodeDisplayName(keycode: string, isMac: boolean): string {
     case 'RightCtrl': return '右 Ctrl';
     case 'LeftShift': return '左 Shift';
     case 'RightShift': return '右 Shift';
+    case 'Apps': return '菜单键';
   }
 
   // 功能键
@@ -369,6 +371,11 @@ export function extractShortcutFromEvent(e: KeyboardEvent): string {
   if (e.key === 'Meta') {
     if (e.location === 2) return 'RightWindows';
     if (e.location === 1) return 'LeftWindows';
+  }
+
+  // 菜单键（右键菜单键 / Apps）：浏览器的 e.code 与 e.key 都是 ContextMenu
+  if (e.code === 'ContextMenu' || e.key === 'ContextMenu') {
+    return 'Apps';
   }
 
   // Handle function keys (F1-F24)
@@ -448,6 +455,7 @@ function formatKeyDisplay(key: string): string {
   if (key === 'RightCmd' || key === 'LeftCmd') {
     return key === 'RightCmd' ? '右 Cmd' : '左 Cmd';
   }
+  if (key === 'Apps' || key === 'ContextMenu') return '菜单键';
   if (/^F\d+$/.test(key)) return key;
 
   // 字母键 KeyA -> A

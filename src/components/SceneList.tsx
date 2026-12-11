@@ -232,6 +232,40 @@ export default function SceneList({
     }, 10000);
   }, [isRecording, setPaused]);
 
+  // 取消场景快捷键：保留场景但解除按键绑定
+  const handleClearShortcut = useCallback((sceneId: string) => {
+    if (isRecording) {
+      log.warn('Cannot clear shortcut while recording');
+      return;
+    }
+
+    const scene = localScenes.find(s => s.id === sceneId);
+    if (!scene || !scene.shortcut) return;
+
+    const newScenes = localScenes.map(s =>
+      s.id === sceneId ? { ...s, shortcut: '' } : s
+    );
+    setLocalScenes(newScenes);
+
+    // 若正好在录制该场景的快捷键，先取消录制并恢复全局监听
+    if (listeningShortcut === sceneId) {
+      if (listeningTimeoutRef.current) {
+        clearTimeout(listeningTimeoutRef.current);
+        listeningTimeoutRef.current = null;
+      }
+      setListeningShortcut(null);
+      setPressedModifiers([]);
+      pressedModifiersRef.current = [];
+      setPausedRef.current?.(false);
+    }
+
+    // 保存后会由 useSceneShortcuts 重新注册（空快捷键会被跳过）
+    if (onSave) {
+      onSave(newScenes);
+    }
+    log.info(`[SceneList] 已取消场景 ${sceneId} 的快捷键: ${scene.shortcut}`);
+  }, [isRecording, localScenes, listeningShortcut, onSave]);
+
   // 修饰键列表（DOM 事件中 e.key 的可能值）
   const MODIFIER_KEYS = ['Control', 'Shift', 'Alt', 'Meta'];
 
@@ -505,11 +539,17 @@ export default function SceneList({
   // Attach global keydown/keyup listener when in listening mode
   useEffect(() => {
     if (listeningShortcut) {
+      // 录入菜单键（Apps/ContextMenu）时，浏览器会紧接着弹出右键菜单，需要一并拦掉
+      const preventContextMenu = (e: MouseEvent) => {
+        e.preventDefault();
+      };
       window.addEventListener('keydown', handleKeyDown, true);
       window.addEventListener('keyup', handleKeyUp, true);
+      window.addEventListener('contextmenu', preventContextMenu, true);
       return () => {
         window.removeEventListener('keydown', handleKeyDown, true);
         window.removeEventListener('keyup', handleKeyUp, true);
+        window.removeEventListener('contextmenu', preventContextMenu, true);
       };
     }
   }, [listeningShortcut, handleKeyDown, handleKeyUp]);
@@ -584,6 +624,11 @@ export default function SceneList({
                           {pressedModifiers.length > 0 ? formatPressedModifiers() : t('sceneList.pressKey')}
                         </span>
                       </>
+                    ) : !scene.shortcut ? (
+                      // 未绑定快捷键：保留场景，但不参与监听
+                      <span className="text-[11px] font-normal text-gray-400">
+                        {t('sceneList.noShortcut')}
+                      </span>
                     ) : prefix ? (
                       // 有前缀（左/右修饰键）：前缀小字，主键名大字
                       <div className="flex flex-col items-center leading-tight">
@@ -634,8 +679,18 @@ export default function SceneList({
                   </button>
                 </div>
 
-                {/* Right side: Delete Button */}
-                <div className="flex items-center">
+                {/* Right side: Clear shortcut / Delete */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => handleClearShortcut(scene.id)}
+                    disabled={!scene.shortcut || isRecording}
+                    className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-gray-400"
+                    title={isRecording ? t('sceneList.cannotChangeWhileRecording') : t('sceneList.clearShortcut')}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 20.25c4.97 0 9-4.03 9-9s-4.03-9-9-9-9 4.03-9 9 4.03 9 9 9zM9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5" />
+                    </svg>
+                  </button>
                   <button
                     onClick={() => handleDelete(scene.id)}
                     className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all duration-200"

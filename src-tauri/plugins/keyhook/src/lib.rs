@@ -145,6 +145,11 @@ fn normalize_key_name(key: &str) -> String {
         }
     }
 
+    // 菜单键别名（右键菜单键）
+    if lower_key == "apps" || lower_key == "contextmenu" || lower_key == "menu" {
+        return "Apps".to_string();
+    }
+
     // 符号键规范化
     let symbol_map = [
         (".", "Period"),
@@ -189,10 +194,15 @@ fn set_shortcut_block(shortcuts: Vec<String>) {
         guard.blocks.clear();
 
         for shortcut in shortcuts {
+            // 未绑定快捷键的场景传空串，跳过，避免生成一个空的拦截项
+            if shortcut.trim().is_empty() {
+                continue;
+            }
             tracing::info!("[Keyhook] Processing shortcut: {}", shortcut);
 
             let keys: Vec<String> = shortcut.split('+')
                 .map(|s| normalize_key_name(s.trim()))
+                .filter(|s| !s.is_empty())
                 .collect();
 
             if keys.is_empty() {

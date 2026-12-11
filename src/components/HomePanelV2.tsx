@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Scene, GlobalModelConfig, ProviderWithConfig } from '../types';
 import { getFullModelId } from '../types';
@@ -153,6 +154,13 @@ export default function HomePanelV2({
   // 场景编辑对话框状态
   const [showForm, setShowForm] = useState(false);
   const [editingScene, setEditingScene] = useState<Scene | null>(null);
+
+  // 场景卡片右键菜单（取消快捷键）
+  const [shortcutMenu, setShortcutMenu] = useState<{
+    sceneId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   // 快捷键监听状态
   const [listeningSceneId, setListeningSceneId] = useState<string | null>(null);
@@ -490,6 +498,25 @@ export default function HomePanelV2({
     onScenesSaveRef.current = onScenesSave;
   }, [onScenesSave]);
 
+  // 右键菜单：点击外部 / Esc / 失焦 / 滚动时关闭
+  useEffect(() => {
+    if (!shortcutMenu) return;
+    const closeMenu = () => setShortcutMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    window.addEventListener('mousedown', closeMenu);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', closeMenu);
+    window.addEventListener('scroll', closeMenu, true);
+    return () => {
+      window.removeEventListener('mousedown', closeMenu);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', closeMenu);
+      window.removeEventListener('scroll', closeMenu, true);
+    };
+  }, [shortcutMenu]);
+
   // 加载自定义预设
   useEffect(() => {
     getLlmPromptPresets().then(presets => {
@@ -624,6 +651,33 @@ export default function HomePanelV2({
       pressedModifiersRef.current = [];
       setPausedRef.current?.(false);
     }, 10000);
+  }, []);
+
+  // 取消场景快捷键：保留场景，只解除按键绑定
+  const handleClearShortcut = useCallback((sceneId: string) => {
+    setShortcutMenu(null);
+    const scene = localScenesRef.current.find(s => s.id === sceneId);
+    if (!scene || !scene.shortcut) return;
+
+    const newScenes = localScenesRef.current.map(s =>
+      s.id === sceneId ? { ...s, shortcut: '' } : s
+    );
+    setLocalScenes(newScenes);
+    localScenesRef.current = newScenes;
+
+    // 若正好在录制该场景快捷键，先取消并恢复监听
+    if (listeningSceneIdRef.current === sceneId) {
+      if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
+      listeningTimeoutRef.current = null;
+      listeningSceneIdRef.current = null;
+      setListeningSceneId(null);
+      setPressedModifiers([]);
+      pressedModifiersRef.current = [];
+      setPausedRef.current?.(false);
+    }
+
+    onScenesSaveRef.current?.(newScenes);
+    log.info(`[HomePanelV2] 已取消场景 ${sceneId} 的快捷键: ${scene.shortcut}`);
   }, []);
 
   // 打开场景编辑对话框
@@ -793,15 +847,22 @@ export default function HomePanelV2({
       }
     };
 
+    // 录入菜单键（Apps/ContextMenu）时阻止浏览器右键菜单弹出
+    const preventContextMenu = (e: MouseEvent) => {
+      if (listeningSceneIdRef.current) e.preventDefault();
+    };
+
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('blur', cancelCapture);
     window.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('contextmenu', preventContextMenu, true);
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('blur', cancelCapture);
       window.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('contextmenu', preventContextMenu, true);
       if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
       setPausedRef.current?.(false);
     };
@@ -1092,6 +1153,14 @@ export default function HomePanelV2({
                     id={index === 0 ? 'scene-card-first' : undefined}
                     className="group relative flex flex-col items-center bg-gray-100 border border-gray-200 rounded-2xl px-16 py-10 text-center transition-all duration-200 hover:border-gray-300 hover:shadow-lg min-w-[340px] w-[360px] cursor-pointer shadow-sm"
                     onClick={() => handleEditScene(scene)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (listeningSceneIdRef.current) return;
+                      const x = Math.min(e.clientX, window.innerWidth - 180);
+                      const y = Math.min(e.clientY, window.innerHeight - 60);
+                      setShortcutMenu({ sceneId: scene.id, x, y });
+                    }}
                   >
                     {/* 键帽样式快捷键 */}
                     <div
@@ -1132,6 +1201,9 @@ export default function HomePanelV2({
                               <span className="text-xs opacity-70 mt-0.5">松开全部按键确认</span>
                             )}
                           </div>
+                        ) : !scene.shortcut ? (
+                          // 未绑定快捷键：提示点击键位重新设置
+                          <span className="text-sm font-normal opacity-60">{t('sceneList.noShortcut')}</span>
                         ) : isThreeKey ? (
                           // 三键组合：第一行主键（小字），第二行第二个修饰键（中字），第三行第一个修饰键（中字）
                           <div className="flex flex-col items-center leading-tight">
@@ -1194,11 +1266,12 @@ export default function HomePanelV2({
               {additionalScenes.map((scene) => {
                 const sceneName = getSceneNameFromPromptType(scene.promptType, scene.customPrompt, t, customPresets) || t('sceneList.defaultSceneName');
                 const { main } = parseShortcutForDisplay(scene.shortcut, t);
+                const shortcutLabel = scene.shortcut ? main : t('sceneList.noShortcut');
                 return (
                   <span key={scene.id} className="inline-flex items-center gap-1.5 mx-2">
                     <span>{sceneName}</span>
                     <span className="inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded text-[11px] font-mono font-medium text-gray-700 bg-gray-200/80">
-                      {main}
+                      {shortcutLabel}
                     </span>
                   </span>
                 );
@@ -1292,6 +1365,34 @@ export default function HomePanelV2({
         <Tutorial
           onComplete={handleTutorialComplete}
         />
+      )}
+
+      {/* 场景右键菜单：取消快捷键但保留场景 */}
+      {shortcutMenu && createPortal(
+        (() => {
+          const scene = localScenes.find(s => s.id === shortcutMenu.sceneId);
+          if (!scene) return null;
+          return (
+            <div
+              className="fixed z-[9999] min-w-[168px] rounded-lg border border-gray-200 bg-white py-1 shadow-xl"
+              style={{ left: shortcutMenu.x, top: shortcutMenu.y }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                disabled={!scene.shortcut}
+                onClick={() => handleClearShortcut(shortcutMenu.sceneId)}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M12 20.25c4.97 0 9-4.03 9-9s-4.03-9-9-9-9 4.03-9 9 4.03 9 9 9zM9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5" />
+                </svg>
+                {t('sceneList.clearShortcut')}
+              </button>
+            </div>
+          );
+        })(),
+        document.body
       )}
 
       {/* Scene Edit Form */}
