@@ -1,4 +1,22 @@
 # Changelog
+## [0.5.33] - 2026-12-13
+
+### 改进优化
+1. **优化长按录音交互体验**，按下快捷键时立即开始录音，松开时再判断是长按（Push-to-Talk）还是短按（点击模式），消除 300ms 延迟感。
+
+### 问题修复
+2. **修复 Custom Provider 无法切换模型的问题**，已配置的自定义 API 端点再次打开设置时可以正确获取模型列表并切换模型。
+
+---
+
+### Improvements
+1. **Optimized long-press recording interaction** - Recording starts immediately when pressing the shortcut key, with the mode (Push-to-Talk vs click mode) determined on release, eliminating the 300ms delay.
+
+### Bug Fixes
+2. **Fixed Custom Provider unable to switch models** - Configured custom API endpoints can now correctly fetch model list and switch models when reopening settings.
+
+===
+
 ## [0.5.32] - 2026-12-10
 
 ### 新功能

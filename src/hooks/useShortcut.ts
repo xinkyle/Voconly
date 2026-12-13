@@ -350,21 +350,23 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
     if (!isCurrentlyRecording) {
       // 【长按录音】不在录音时按下快捷键：
-      // 1. 记录按下的场景ID
-      // 2. 启动长按定时器
-      // 3. 如果 300ms 内松开，由 handleKeyEvent 的 up 事件处理短按逻辑
-      // 4. 如果 300ms 后未松开，进入长按模式并开始录音
+      // 改进：立即开始录音，松开时再判断是长按还是短按
+      // - 长按（按住 > 300ms）：松开时停止录音
+      // - 短按（快速松开 < 300ms）：录音继续，需再次按快捷键结束
 
       // 记录按下的场景ID
       pressedShortcutSceneRef.current = sceneId;
 
-      // 启动长按定时器
+      // 立即开始录音
+      log.info(`[长按录音] 按下快捷键，立即开始录音: sceneId=${sceneId}`);
+      recentlyTriggeredRef.current.set(sceneId, Date.now());
+      triggerShortcut(sceneId, false);
+
+      // 启动长按定时器，用于标记是否进入长按模式
       longPressTimerRef.current = setTimeout(() => {
-        // 定时器触发：进入长按模式
-        log.info(`[长按录音] 长按定时器触发，开始录音: sceneId=${sceneId}`);
+        // 定时器触发：标记为长按模式
+        log.info(`[长按录音] 长按定时器触发，进入长按模式: sceneId=${sceneId}`);
         isLongPressRef.current = true;
-        recentlyTriggeredRef.current.set(sceneId, Date.now());
-        triggerShortcut(sceneId, false);
       }, LONG_PRESS_THRESHOLD_MS);
 
       log.debug(`[长按录音] 启动长按定时器: sceneId=${sceneId}, threshold=${LONG_PRESS_THRESHOLD_MS}ms`);
@@ -586,7 +588,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
         // 检查是否处于长按模式
         if (isLongPressRef.current) {
           // 长按模式：松开时停止录音
-          log.info(`[长按录音] 松开快捷键，停止录音: sceneId=${pressedSceneId}`);
+          log.info(`[长按录音] 长按松开，停止录音: sceneId=${pressedSceneId}`);
           isLongPressRef.current = false;
           pressedShortcutSceneRef.current = null;
 
@@ -595,19 +597,11 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
             onStopRecordingRef.current();
           }
         } else {
-          // 短按模式：立即触发快捷键（开始录音）
-          // 注意：只有在不录音时才触发，避免在录音中误触发
-          log.info(`[长按录音] 短按释放，立即触发快捷键: sceneId=${pressedSceneId}`);
+          // 短按模式：松开时不做任何事，录音继续
+          // 用户需要再次按快捷键才能结束录音
+          log.info(`[长按录音] 短按松开，录音继续: sceneId=${pressedSceneId}`);
           pressedShortcutSceneRef.current = null;
-
-          // 检查最近是否触发过（防止重复触发）
-          // 同时检查是否已经在录音（防止长按定时器已经触发了录音）
-          const recentlyTriggered = recentlyTriggeredRef.current.get(pressedSceneId);
-          const now = Date.now();
-          if (!recentlyTriggered || now - recentlyTriggered >= 500) {
-            recentlyTriggeredRef.current.set(pressedSceneId, now);
-            triggerShortcut(pressedSceneId, false);
-          }
+          // 不触发任何操作，录音继续
         }
       }
     }

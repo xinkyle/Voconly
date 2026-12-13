@@ -90,9 +90,11 @@ export default function ProviderConfigModal({
 
     setTesting(true);
     try {
+      // 优先使用用户已配置的 baseUrl，否则使用默认值
+      const baseUrlToUse = existingInstance?.baseUrl || meta.baseUrl;
       const models = await fetchProviderModels(
         meta.id,
-        meta.baseUrl,
+        baseUrlToUse,
         isOllama ? undefined : existingInstance?.apiKey
       );
       if (models && models.length > 0) {
