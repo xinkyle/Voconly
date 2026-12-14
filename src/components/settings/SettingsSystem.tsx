@@ -25,6 +25,7 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
   const [previewHeight, setPreviewHeight] = useState<PreviewHeight>(config.previewHeight ?? 'low');
   const [asrIdleTimeout, setAsrIdleTimeout] = useState<number>(config.asrIdleTimeoutSeconds ?? 300);
   const [outputScript, setOutputScript] = useState<OutputScript>((config.outputScript as OutputScript) ?? 'zh-CN');
+  const [textInputMethod, setTextInputMethod] = useState<'unicode' | 'clipboard'>(config.textInputMethod ?? 'unicode');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +48,9 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     setSelectedMic(config.defaultMicrophone || '');
     setAsrIdleTimeout(config.asrIdleTimeoutSeconds ?? 300);
     setOutputScript(config.outputScript ?? 'zh-CN');
+    setTextInputMethod(config.textInputMethod ?? 'unicode');
     setLoading(false);
-  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript]);
+  }, [config.autoStart, config.minimizeToTrayOnStartup, config.checkUpdates, config.previewHeight, config.defaultMicrophone, config.asrIdleTimeoutSeconds, config.outputScript, config.textInputMethod]);
 
   // Load microphones and log dir on mount
   useEffect(() => {
@@ -183,6 +185,12 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     onSave(newConfig);
   };
 
+  const handleTextInputMethodChange = (value: 'unicode' | 'clipboard') => {
+    setTextInputMethod(value);
+    const newConfig = { ...config, textInputMethod: value };
+    onSave(newConfig);
+  };
+
   // Render loading state
   if (loading) {
     return (
@@ -267,6 +275,30 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
               }`}
             />
           </button>
+        </div>
+
+        {/* 文字注入方式 */}
+        <div className="flex items-center justify-between p-3 rounded-xl border border-gray-100 bg-white hover:bg-gray-50 transition-all duration-200">
+          <div className="flex items-center">
+            <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3">
+              <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-gray-900">{t('settings.system.textInputMethod')}</p>
+              <p className="text-xs text-gray-500">{t('settings.system.textInputMethodDesc')}</p>
+            </div>
+          </div>
+          <Select
+            value={textInputMethod}
+            onChange={(value) => handleTextInputMethodChange(value as 'unicode' | 'clipboard')}
+            size="small"
+            options={[
+              { id: 'unicode', name: t('settings.system.textInputMethodUnicode') },
+              { id: 'clipboard', name: t('settings.system.textInputMethodClipboard') },
+            ]}
+          />
         </div>
 
         {/* Language setting */}

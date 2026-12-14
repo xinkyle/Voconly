@@ -72,7 +72,11 @@
       "outputScript": "Chinese Output Script",
       "outputScriptDesc": "Transcription results output in Simplified Chinese by default, switch to Traditional Chinese if needed",
       "outputScriptZhCN": "Simplified Chinese",
-      "outputScriptZhTW": "Traditional Chinese"
+      "outputScriptZhTW": "Traditional Chinese",
+      "textInputMethod": "Text input method",
+      "textInputMethodDesc": "Keyboard typing (recommended) leaves your clipboard untouched. Clipboard mode overwrites it and best-effort restores the previous text.",
+      "textInputMethodUnicode": "Keyboard typing (recommended)",
+      "textInputMethodClipboard": "Clipboard paste (compatibility)"
     },
     "prompt": {
       "title": "Scene Prompt Management",
