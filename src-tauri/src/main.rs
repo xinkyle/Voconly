@@ -92,6 +92,9 @@ struct AppState {
     preview_window_visible: Mutex<bool>,
     // 独立的录音状态标志（区分 "已预加载VAD" 和 "正在录音"）
     is_recording: Mutex<bool>,
+    // 【主窗口显示/隐藏】托盘菜单项引用，用于按窗口可见性同步菜单文案
+    #[cfg(desktop)]
+    main_window_menu_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 /// Shortcut trigger event payload with skip_llm flag
@@ -709,6 +712,9 @@ async fn show_window(window: WebviewWindow) -> Result<(), String> {
         error!("Failed to show window: {}", e);
         format!("Failed to show window: {}", e)
     })?;
+    if window.label() == "main" {
+        sync_main_window_menu_item(window.app_handle());
+    }
     window.set_focus().map_err(|e| {
         error!("Failed to focus window: {}", e);
         format!("Failed to focus window: {}", e)
@@ -723,6 +729,9 @@ async fn hide_window(window: WebviewWindow) -> Result<(), String> {
         error!("Failed to hide window: {}", e);
         format!("Failed to hide window: {}", e)
     })?;
+    if window.label() == "main" {
+        sync_main_window_menu_item(window.app_handle());
+    }
     Ok(())
 }
 
@@ -740,6 +749,9 @@ async fn set_window_visible(window: WebviewWindow, visible: bool) -> Result<(), 
         window
             .hide()
             .map_err(|e| format!("Failed to hide window: {}", e))?;
+    }
+    if window.label() == "main" {
+        sync_main_window_menu_item(window.app_handle());
     }
     Ok(())
 }
@@ -1272,6 +1284,33 @@ pub struct Scene {
     pub enabled: bool,
 }
 
+/// 【主窗口显示/隐藏】「显示主窗口」与「隐藏窗口」操作的是同一个 main 窗口，
+/// 同一时刻只会有一个状态，所以托盘里只保留一个菜单项，按可见性切换文案。
+fn main_window_menu_label(visible: bool) -> &'static str {
+    if visible {
+        "隐藏主窗口"
+    } else {
+        "显示主窗口"
+    }
+}
+
+/// 按 main 窗口当前可见性刷新托盘菜单项文案。
+/// 所有会改变主窗口可见性的路径（托盘菜单、托盘左键、前端命令、关闭按钮、单实例、macOS Reopen）
+/// 都需要在动作完成后调用一次，避免菜单文案与实际状态不一致。
+fn sync_main_window_menu_item(app: &AppHandle) {
+    let visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if let Some(s) = app.try_state::<AppState>() {
+        if let Ok(guard) = s.main_window_menu_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(main_window_menu_label(visible));
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), String> {
     info!("Updating tray menu with {} scenes", scenes.len());
@@ -1309,10 +1348,28 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
     }
 
     // Create new menu with scenes
-    let show_item = MenuItem::with_id(&app, "show", "显示主窗口", true, None::<&str>)
-        .map_err(|e| format!("Failed to create show menu item: {}", e))?;
-    let hide_item = MenuItem::with_id(&app, "hide", "隐藏窗口", true, None::<&str>)
-        .map_err(|e| format!("Failed to create hide menu item: {}", e))?;
+    // 【主窗口显示/隐藏】同一个 main 窗口的互斥状态，只保留一个菜单项
+    let main_window_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    let main_window_item = MenuItem::with_id(
+        &app,
+        "toggle_main_window",
+        main_window_menu_label(main_window_visible),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| format!("Failed to create main window menu item: {}", e))?;
+    {
+        if let Some(s) = app.try_state::<AppState>() {
+            if let Ok(mut guard) = s.main_window_menu_item.lock() {
+                *guard = Some(main_window_item.clone());
+            }
+        }
+    }
+    let settings_item = MenuItem::with_id(&app, "settings", "设置", true, None::<&str>)
+        .map_err(|e| format!("Failed to create settings menu item: {}", e))?;
     let quit_item = MenuItem::with_id(&app, "quit", "退出", true, None::<&str>)
         .map_err(|e| format!("Failed to create quit menu item: {}", e))?;
 
@@ -1329,11 +1386,22 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
         )
         .map_err(|e| format!("Failed to create scene submenu: {}", e))?;
 
-        Menu::with_items(&app, &[&show_item, &hide_item, &scene_submenu, &quit_item])
-            .map_err(|e| format!("Failed to create menu: {}", e))?
+        Menu::with_items(
+            &app,
+            &[
+                &main_window_item,
+                &scene_submenu,
+                &settings_item,
+                &quit_item,
+            ],
+        )
+        .map_err(|e| format!("Failed to create menu: {}", e))?
     } else {
-        Menu::with_items(&app, &[&show_item, &hide_item, &quit_item])
-            .map_err(|e| format!("Failed to create menu: {}", e))?
+        Menu::with_items(
+            &app,
+            &[&main_window_item, &settings_item, &quit_item],
+        )
+        .map_err(|e| format!("Failed to create menu: {}", e))?
     };
 
     // Update tray menu
@@ -2199,6 +2267,7 @@ fn main() {
             preview_text: Mutex::new(String::new()),
             preview_window_visible: Mutex::new(false),
             is_recording: Mutex::new(false),
+            main_window_menu_item: Mutex::new(None),
         })
         .manage(app_services)
         .manage(performance_state)
@@ -2397,6 +2466,7 @@ fn main() {
                             let _ = window.unminimize();
                             info!("[SingleInstance] 主窗口已显示并聚焦");
                         }
+                        sync_main_window_menu_item(app);
                     }))
                     .expect("Failed to initialize single-instance plugin");
                 debug!("[STARTUP] 单实例插件注册完成");
@@ -2525,17 +2595,34 @@ fn main() {
 
             // Setup system tray
             let tray_start = Instant::now();
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)
-                .expect("Failed to create show menu item");
+            // 【主窗口显示/隐藏】同一个 main 窗口的互斥状态，只保留一个菜单项
+            let main_window_visible = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(true);
+            let main_window_item = MenuItem::with_id(
+                app,
+                "toggle_main_window",
+                main_window_menu_label(main_window_visible),
+                true,
+                None::<&str>,
+            )
+            .expect("Failed to create main window menu item");
+            app.state::<AppState>()
+                .main_window_menu_item
+                .lock()
+                .map(|mut guard| *guard = Some(main_window_item.clone()))
+                .ok();
             let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)
                 .expect("Failed to create settings menu item");
-            let hide_item = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)
-                .expect("Failed to create hide menu item");
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)
                 .expect("Failed to create quit menu item");
 
-            let menu = Menu::with_items(app, &[&show_item, &settings_item, &hide_item, &quit_item])
-                .expect("Failed to create tray menu");
+            let menu = Menu::with_items(
+                app,
+                &[&main_window_item, &settings_item, &quit_item],
+            )
+            .expect("Failed to create tray menu");
 
             let app_handle = app.handle().clone();
 
@@ -2561,11 +2648,17 @@ fn main() {
                     }
 
                     match event_id {
-                        "show" => {
+                        "toggle_main_window" => {
+                            // 显示/隐藏同一个 main 窗口，按当前可见性切换
                             if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
+                                if window.is_visible().unwrap_or(false) {
+                                    let _ = window.hide();
+                                } else {
+                                    let _ = window.show();
+                                    let _ = window.set_focus();
+                                }
                             }
+                            sync_main_window_menu_item(app);
                         }
                         "settings" => {
                             if let Some(window) = app.get_webview_window("main") {
@@ -2574,11 +2667,7 @@ fn main() {
                                 // Emit event to switch to settings tab
                                 let _ = app.emit("navigate-to", "settings");
                             }
-                        }
-                        "hide" => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.hide();
-                            }
+                            sync_main_window_menu_item(app);
                         }
                         "quit" => {
                             info!("Quit requested from tray menu");
@@ -2604,6 +2693,20 @@ fn main() {
                                 info!("[Quit] Metal 资源同步完成");
                             }
 
+                            // 显式移除托盘图标：set_visible(false) 会同步发出
+                            // WM_USER_HIDE_TRAYICON -> Shell_NotifyIconW(NIM_DELETE)，
+                            // 再留出时间给 Explorer 处理。否则进程退出后通知区域会残留
+                            // "幽灵图标"，要等鼠标划过才消失
+                            if let Some(state) = app.try_state::<AppState>() {
+                                if let Ok(guard) = state.tray.lock() {
+                                    if let Some(tray) = guard.as_ref() {
+                                        let _ = tray.set_visible(false);
+                                    }
+                                }
+                            }
+                            #[cfg(target_os = "windows")]
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+
                             info!("[Quit] 所有资源清理完成，退出应用");
                             app.exit(0);
                         }
@@ -2626,6 +2729,7 @@ fn main() {
                                 let _ = window.set_focus();
                             }
                         }
+                        sync_main_window_menu_item(app);
                     }
                 })
                 .build(&app_handle)?;
@@ -2659,11 +2763,19 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 let window_clone = window.clone();
                 window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        // Prevent the window from closing, hide it instead
-                        api.prevent_close();
-                        let _ = window_clone.hide();
-                        debug!("Window hidden to tray on close request");
+                    match event {
+                        tauri::WindowEvent::CloseRequested { api, .. } => {
+                            // Prevent the window from closing, hide it instead
+                            api.prevent_close();
+                            let _ = window_clone.hide();
+                            sync_main_window_menu_item(window_clone.app_handle());
+                            debug!("Window hidden to tray on close request");
+                        }
+                        // 兜底：任何途径显示窗口都会触发 Focused(true)，顺手把菜单文案对齐
+                        tauri::WindowEvent::Focused(true) => {
+                            sync_main_window_menu_item(window_clone.app_handle());
+                        }
+                        _ => {}
                     }
                 });
             }
@@ -2882,6 +2994,7 @@ fn main() {
                     info!("[macOS] Reopening main window on Dock click");
                     let _ = main_window.show();
                     let _ = main_window.set_focus();
+                    sync_main_window_menu_item(app);
                 }
             }
         }
