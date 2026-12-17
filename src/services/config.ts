@@ -107,6 +107,10 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 用户自定义用户数据目录路径（绝对路径）；为空时使用默认目录
+  customUserDataDir?: string;
+  /// 用户自定义模型目录路径（绝对路径，含 models 子目录）；为空时使用 exe 同级 models
+  customModelsDir?: string;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -274,6 +278,10 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    // 用户自定义用户数据目录
+    userDataDir: rust.customUserDataDir,
+    // 用户自定义模型目录
+    modelsDir: rust.customModelsDir,
   };
 }
 
@@ -324,6 +332,10 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    // 用户自定义用户数据目录
+    customUserDataDir: config.userDataDir,
+    // 用户自定义模型目录
+    customModelsDir: config.modelsDir,
   };
 }
 

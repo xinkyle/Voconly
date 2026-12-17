@@ -169,6 +169,10 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 用户自定义用户数据目录路径（绝对路径）；为空时使用默认目录 */
+  userDataDir?: string;
+  /** 用户自定义模型目录路径（绝对路径，已含 models 子目录）；为空时使用 exe 同级 models */
+  modelsDir?: string;
 }
 
 // 麦克风设备
