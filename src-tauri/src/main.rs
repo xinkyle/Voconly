@@ -92,6 +92,12 @@ struct AppState {
     preview_window_visible: Mutex<bool>,
     // 独立的录音状态标志（区分 "已预加载VAD" 和 "正在录音"）
     is_recording: Mutex<bool>,
+    // 按下快捷键那一刻记住的输入目标窗口，供识别完成后把文字送回该窗口
+    #[cfg(windows)]
+    remembered_target: Mutex<Option<text_input::windows::InputTarget>>,
+    // 调用 simulate_input 之前的前台窗口，用于「注入后切回」策略
+    #[cfg(windows)]
+    pre_injection_target: Mutex<Option<text_input::windows::InputTarget>>,
 }
 
 /// Shortcut trigger event payload with skip_llm flag
@@ -529,21 +535,148 @@ async fn simulate_input(app: AppHandle, text: String) -> Result<text_input::Inpu
     use text_input::{InputOutcome, InputStatus, windows::InputTarget};
     let start = Instant::now();
     info!("[simulate_input] START chars={}", text.chars().count());
-    let target = match InputTarget::capture() {
-        Ok(target) => target,
-        Err(reason) => {
-            warn!("[simulate_input] NOT_SUBMITTED reason={reason}");
-            return Ok(InputOutcome::new(InputStatus::NotSubmitted, "none", Some(reason), false));
+
+    // 读取设置：是否记住目标窗口、注入后焦点策略
+    let (remember_target, focus_after) = match config::load_config() {
+        Ok(result) => (result.config.remember_target_window, result.config.focus_after_input.clone()),
+        Err(error) => {
+            warn!("[simulate_input] 读取配置失败，沿用默认策略: {error}");
+            (true, "target".to_string())
         }
     };
+
+    let state = app.state::<AppState>();
+
+    // 取出「按下快捷键那一刻」记住的目标；一次性消费，避免影响下一次注入
+    let remembered = state.remembered_target.lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+
+    // 注入发生前的前台窗口，供「切回」策略使用
+    let pre_injection = InputTarget::capture().ok().filter(|t| !t.is_own_process());
+    if let Some(ref t) = pre_injection {
+        if let Ok(mut guard) = state.pre_injection_target.lock() {
+            *guard = Some(*t);
+        }
+        info!("[simulate_input] 注入前前台窗口: {}", t.describe());
+    }
+
+    // 是否使用了「记住的目标窗口」：用于注入前校验前台，防止激活失败时把文字送到错误窗口
+    let from_remembered = remember_target && remembered.map_or(false, |t| t.is_valid());
+
+    // 选定注入目标：优先用记住的窗口，失效或未启用时回退到当前前台
+    let target = if remember_target {
+        if let Some(t) = remembered {
+            if t.is_valid() {
+                info!("[simulate_input] 使用记住的目标窗口: {}", t.describe());
+                t
+            } else {
+                warn!("[simulate_input] 记住的目标窗口已失效，回退当前前台: {}", t.describe());
+                match InputTarget::capture() {
+                    Ok(t) => t,
+                    Err(reason) => {
+                        warn!("[simulate_input] NOT_SUBMITTED reason={reason}");
+                        return Ok(InputOutcome::new(InputStatus::NotSubmitted, "none", Some(reason), false));
+                    }
+                }
+            }
+        } else {
+            // 没有记住的目标（例如从主界面手动触发），沿用当前前台
+            match InputTarget::capture() {
+                Ok(t) => t,
+                Err(reason) => {
+                    warn!("[simulate_input] NOT_SUBMITTED reason={reason}");
+                    return Ok(InputOutcome::new(InputStatus::NotSubmitted, "none", Some(reason), false));
+                }
+            }
+        }
+    } else {
+        // 功能关闭：沿用旧行为，注入到当前前台
+        match InputTarget::capture() {
+            Ok(t) => t,
+            Err(reason) => {
+                warn!("[simulate_input] NOT_SUBMITTED reason={reason}");
+                return Ok(InputOutcome::new(InputStatus::NotSubmitted, "none", Some(reason), false));
+            }
+        }
+    };
+
+    // 若目标窗口此刻不在前台，先把它激活回来
+    let activated = if target.activate() {
+        true
+    } else {
+        warn!("[simulate_input] 目标窗口激活失败，将尝试直接注入");
+        false
+    };
+    info!("[simulate_input] 目标窗口激活={activated}, focus_after={focus_after}");
+
+    let restore_after = focus_after == "previous" && pre_injection.is_some();
+    let app_for_restore = app.clone();
+
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
+        let state = app_for_restore.state::<AppState>();
         let _guard = state.clipboard_lock.lock().map_err(|error| error.to_string())?;
-        let outcome = text_input::windows::insert_text(&text, target, is_terminal_window());
+
+        // 激活后焦点控件可能变化，insert_text 内部的 unchanged() 会据此判断；
+        // 这里用实时捕获的目标注入，确保与实际焦点一致。
+        let inject_target = InputTarget::capture().unwrap_or(target);
+        if from_remembered && !inject_target.same_window(&target) {
+            let reason = "target_activation_failed".to_string();
+            warn!("[simulate_input] NOT_SUBMITTED reason={reason} —— 记住的目标窗口未成为前台，拒绝注入到错误窗口");
+            return Ok(InputOutcome::new(InputStatus::NotSubmitted, "none", Some(reason), false));
+        }
+        let outcome = text_input::windows::insert_text(&text, inject_target, is_terminal_window());
         info!("[simulate_input] END status={:?} method={} reason={:?} clipboard_available={} elapsed_ms={}",
             outcome.status, outcome.method, outcome.reason, outcome.clipboard_available, start.elapsed().as_millis());
+
+        // 注入完成后按策略处理焦点
+        if restore_after {
+            if let Some(pre) = state.pre_injection_target.lock().ok().and_then(|mut guard| guard.take()) {
+                if pre.is_valid() && pre.activate() {
+                    info!("[simulate_input] 已切回注入前窗口: {}", pre.describe());
+                } else {
+                    warn!("[simulate_input] 切回注入前窗口失败");
+                }
+            }
+        }
         Ok(outcome)
     }).await.map_err(|error| error.to_string())?
+}
+
+/// 在按下快捷键（开始录音）那一刻捕获当前输入目标窗口并记住，
+/// 供识别完成后 simulate_input 把文字送回该窗口。
+#[cfg(windows)]
+#[tauri::command]
+fn capture_target_window(app: AppHandle) -> bool {
+    use text_input::windows::InputTarget;
+    let state = app.state::<AppState>();
+    match InputTarget::capture() {
+        Ok(target) => {
+            info!("[capture_target_window] 记住目标窗口: {}", target.describe());
+            if let Ok(mut guard) = state.remembered_target.lock() {
+                *guard = Some(target);
+                true
+            } else {
+                warn!("[capture_target_window] 无法写入目标窗口状态");
+                false
+            }
+        }
+        Err(reason) => {
+            warn!("[capture_target_window] 捕获失败: {reason}");
+            // 清空旧目标，避免误用上一次的窗口
+            if let Ok(mut guard) = state.remembered_target.lock() {
+                *guard = None;
+            }
+            false
+        }
+    }
+}
+
+/// 非 Windows 平台无窗口句柄概念，返回 false 表示不支持
+#[cfg(not(windows))]
+#[tauri::command]
+fn capture_target_window(_app: AppHandle) -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -1730,6 +1863,14 @@ async fn cancel_recording(app: AppHandle) -> Result<(), String> {
     }
     info!("[Capture] is_recording flag set to false");
 
+    // 取消录音时丢弃记住的目标窗口，避免影响下一次注入
+    #[cfg(windows)]
+    {
+        if let Ok(mut guard) = state.remembered_target.lock() {
+            *guard = None;
+        }
+    }
+
     // Clear preview text (discard transcription)
     {
         let mut preview = state.preview_text.lock().map_err(|e| e.to_string())?;
@@ -2199,6 +2340,10 @@ fn main() {
             preview_text: Mutex::new(String::new()),
             preview_window_visible: Mutex::new(false),
             is_recording: Mutex::new(false),
+            #[cfg(windows)]
+            remembered_target: Mutex::new(None),
+            #[cfg(windows)]
+            pre_injection_target: Mutex::new(None),
         })
         .manage(app_services)
         .manage(performance_state)
@@ -2239,6 +2384,7 @@ fn main() {
             unregister_all_shortcuts,
             get_registered_shortcuts,
             simulate_input,
+            capture_target_window,
             check_accessibility_permission,
             request_accessibility_permission,
             reset_input_monitoring_permission,
