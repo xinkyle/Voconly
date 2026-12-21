@@ -278,13 +278,15 @@ export default function AsrModelList({
   // Helper function to start downloading a model variant
   const startDownload = (model: AsrModelWithStatus, quant?: string) => {
     if (!onDownload) return;
+    const modelId = quant ? `${model.preset.id}-${quant}` : model.preset.id;
+    if (downloadStates?.[modelId]?.downloading) return;
 
     const quantVariants = model.quantVariants || [];
     const variant = quant ? quantVariants.find(v => v.quant === quant) : undefined;
 
     // Build model object for download
     const modelForDownload: Model = {
-      id: quant ? `${model.preset.id}-${quant}` : model.preset.id,
+      id: modelId,
       name: model.preset.name,
       backend: (model.preset.backend || 'Whisper') as BackendType,
       size: model.preset.size || '',
@@ -418,7 +420,10 @@ export default function AsrModelList({
         const isDefaultQuantDownloaded = defaultQuantInfo?.isDownloaded ?? model.downloaded;
 
         // Determine if the card can select model (only when selection is enabled)
-        const canSelect = !!onSelect;
+        const defaultModelId = defaultQuantInfo?.quant
+          ? `${model.preset.id}-${defaultQuantInfo.quant}`
+          : model.preset.id;
+        const canSelect = !!onSelect && !downloadStates?.[defaultModelId]?.downloading;
 
         // Determine if the card can expand (has multiple quant variants)
         const canExpand = hasMultipleQuantVariants || isDefaultQuantDownloaded;

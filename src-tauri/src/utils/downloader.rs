@@ -494,81 +494,92 @@ pub fn select_best_source(
     candidates.into_iter().min_by_key(|s| s.priority)
 }
 
-/// Download a file from the given URL with progress reporting and retry logic
-///
-/// # Arguments
-/// * `cancel_signal` - Optional cancel signal, when set to true the download will be aborted
-pub async fn download_with_retry(
-    app: &AppHandle,
+/// Retry transient failures while allowing cancellation during I/O or backoff.
+async fn download_with_retry(
     model_id: &str,
+    model_path: &Path,
     url: &str,
-    _expected_size: Option<u64>,
     max_retries: u32,
     source_name: Option<&str>,
-    cancel_signal: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    mut cancel_signal: tokio::sync::watch::Receiver<bool>,
+    report_progress: impl Fn(DownloadProgress),
 ) -> Result<PathBuf, String> {
-    let _client = reqwest::Client::new();
-    let mut last_error = String::new();
+    let download = async {
+        let mut last_error = String::new();
 
-    for attempt in 1..=max_retries {
-        // Check cancellation before each attempt
-        if let Some(ref signal) = cancel_signal {
-            if signal.load(std::sync::atomic::Ordering::Acquire) {
-                log::info!("[Download] Download cancelled for model {}", model_id);
-                return Err(format!("Download cancelled by user: {}", model_id));
+        for attempt in 1..=max_retries {
+            log::info!(
+                "Download attempt {} for model {} from {}",
+                attempt,
+                model_id,
+                url
+            );
+
+            match download_single_attempt(model_id, model_path, url, source_name, &report_progress)
+                .await
+            {
+                Ok(path) => return Ok(path),
+                Err(e) => {
+                    last_error = e;
+                    log::warn!(
+                        "Download attempt {} failed for model {}: {}",
+                        attempt,
+                        model_id,
+                        last_error
+                    );
+
+                    // Increase the delay between attempts.
+                    if attempt < max_retries {
+                        let delay_secs = DEFAULT_RETRY_DELAY_SECS * attempt as u64;
+                        log::info!("Retrying in {} seconds...", delay_secs);
+                        tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+                    }
+                }
             }
         }
 
-        log::info!(
-            "Download attempt {} for model {} from {}",
-            attempt,
-            model_id,
-            url
-        );
+        Err(format!(
+            "Failed to download model {} after {} attempts: {}",
+            model_id, max_retries, last_error
+        ))
+    };
 
-        match download_single_attempt(app, model_id, url, _expected_size, source_name, cancel_signal.clone()).await {
-            Ok(path) => return Ok(path),
-            Err(e) => {
-                // Check if cancelled
-                if e.contains("cancelled by user") {
-                    return Err(e);
-                }
+    tokio::select! {
+        biased;
+        _ = cancel_signal.wait_for(|cancelled| *cancelled) => {
+            Err(format!("Download cancelled by user: {}", model_id))
+        }
+        result = download => result,
+    }
+}
 
-                last_error = e;
-                log::warn!(
-                    "Download attempt {} failed for model {}: {}",
-                    attempt,
-                    model_id,
-                    last_error
-                );
+fn get_download_path(model_id: &str) -> Result<PathBuf, String> {
+    if is_llm_model(model_id) {
+        get_llm_model_path(model_id)
+    } else {
+        get_model_path_from_preset(model_id)
+    }
+}
 
-                // Wait before retrying (exponential backoff)
-                if attempt < max_retries {
-                    let delay_secs = DEFAULT_RETRY_DELAY_SECS * attempt as u64;
-                    log::info!("Retrying in {} seconds...", delay_secs);
-                    tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
-                }
+struct PartialDownload(PathBuf);
+
+impl Drop for PartialDownload {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Failed to remove partial download {:?}: {}", self.0, error);
             }
         }
     }
-
-    Err(format!(
-        "Failed to download model {} after {} attempts: {}",
-        model_id, max_retries, last_error
-    ))
 }
 
-/// Download in a single attempt (without retry)
-///
-/// # Arguments
-/// * `cancel_signal` - Optional cancel signal for aborting the download
+/// Stream, validate and publish a model in a single attempt.
 async fn download_single_attempt(
-    app: &AppHandle,
     model_id: &str,
+    model_path: &Path,
     url: &str,
-    _expected_size: Option<u64>,
     source_name: Option<&str>,
-    cancel_signal: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    report_progress: impl Fn(DownloadProgress),
 ) -> Result<PathBuf, String> {
     // Build client with:
     // 1. Short connect timeout (10s) for quick failure on unreachable hosts
@@ -595,11 +606,16 @@ async fn download_single_attempt(
         .await
         .map_err(|e| format!("Failed to start download: {}", e))?;
 
-    if !response.status().is_success() {
-        return Err(format!("HTTP error: {}", response.status()));
+    if !response.status().is_success() || response.status() == reqwest::StatusCode::PARTIAL_CONTENT
+    {
+        return Err(format!(
+            "Unexpected HTTP status for a full download: {}",
+            response.status()
+        ));
     }
 
-    let total_size = response.content_length().unwrap_or(0);
+    let content_length = response.content_length();
+    let total_size = content_length.unwrap_or(0);
     log::info!(
         "Downloading model {} ({} bytes) from {}",
         model_id,
@@ -607,54 +623,24 @@ async fn download_single_attempt(
         url
     );
 
-    // Determine storage path based on model type
-    // LLM models go to llm_models directory, ASR models go to models directory
-    let is_llm = is_llm_model(model_id);
-
-    let model_path = if is_llm {
-        // LLM model → llm_models directory
-        get_llm_model_path(model_id)?
-    } else {
-        // ASR model: 使用统一辅助函数获取正确的保存路径
-        get_model_path_from_preset(model_id)?
-    };
-
     // Create parent directories if needed
     if let Some(parent) = model_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create directory: {}", e))?;
     }
 
-    let temp_path = model_path.with_extension("tmp");
+    // Close the writer before removing the temporary file on error or cancellation.
+    let partial = PartialDownload(model_path.with_extension("tmp"));
+    let temp_path = &partial.0;
     let mut file =
-        std::fs::File::create(&temp_path).map_err(|e| format!("Failed to create file: {}", e))?;
+        std::fs::File::create(temp_path).map_err(|e| format!("Failed to create file: {}", e))?;
 
     let mut downloaded: u64 = 0;
     let start_time = std::time::Instant::now();
     let mut stream = response.bytes_stream();
-    let last_progress = std::sync::atomic::AtomicU8::new(0);
+    let mut last_progress = 0;
 
     while let Some(chunk) = stream.next().await {
-        // Check cancellation in download loop
-        if let Some(ref signal) = cancel_signal {
-            if signal.load(std::sync::atomic::Ordering::Acquire) {
-                log::info!("[Download] Download cancelled, cleaning up temp file for {}", model_id);
-                drop(file);
-                let _ = std::fs::remove_file(&temp_path);
-
-                // Emit cancel event
-                let _ = app.emit(
-                    "download-cancelled",
-                    &serde_json::json!({
-                        "modelId": model_id,
-                        "downloaded": downloaded
-                    }),
-                );
-
-                return Err(format!("Download cancelled by user: {}", model_id));
-            }
-        }
-
         let chunk = chunk.map_err(|e| format!("Download error: {}", e))?;
 
         file.write_all(&chunk)
@@ -663,7 +649,7 @@ async fn download_single_attempt(
         downloaded += chunk.len() as u64;
 
         let percentage = if total_size > 0 {
-            ((downloaded as f64 / total_size as f64) * 100.0) as u8
+            ((downloaded as f64 / total_size as f64) * 100.0).min(100.0) as u8
         } else {
             0
         };
@@ -676,22 +662,17 @@ async fn download_single_attempt(
         };
 
         // Only emit progress events at significant intervals (every 5%)
-        let last = last_progress.load(std::sync::atomic::Ordering::Relaxed);
-        if percentage >= last + 5 || percentage == 100 {
-            last_progress.store(percentage, std::sync::atomic::Ordering::Relaxed);
+        if percentage >= last_progress + 5 || percentage == 100 {
+            last_progress = percentage;
 
-            let progress = DownloadProgress {
+            report_progress(DownloadProgress {
                 model_id: model_id.to_string(),
                 downloaded,
                 total: total_size,
                 percentage,
                 speed,
                 source: source_name.map(|s| s.to_string()),
-            };
-
-            if let Err(e) = app.emit("download-progress", &progress) {
-                log::error!("Failed to emit progress event: {}", e);
-            }
+            });
         }
     }
 
@@ -701,11 +682,19 @@ async fn download_single_attempt(
     // Minimum size threshold: 1KB (files smaller than this are likely HTML pages or error responses)
     const MIN_VALID_FILE_SIZE: u64 = 1024; // 1KB
 
-    let file_size = std::fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
+    let file_size = std::fs::metadata(temp_path)
+        .map_err(|e| format!("Failed to read downloaded file size: {}", e))?
+        .len();
+    if let Some(expected_size) = content_length {
+        if file_size != expected_size {
+            return Err(format!(
+                "Downloaded file size mismatch: expected {} bytes, got {}",
+                expected_size, file_size
+            ));
+        }
+    }
 
     if file_size < MIN_VALID_FILE_SIZE {
-        // Clean up temp file
-        let _ = std::fs::remove_file(&temp_path);
         log::error!(
             "Downloaded file too small ({} bytes) for model {} - likely an HTML page or error response from URL: {}",
             file_size,
@@ -719,7 +708,7 @@ async fn download_single_attempt(
     }
 
     // Additional check: verify file is not HTML by checking first few bytes
-    let first_bytes: Option<[u8; 16]> = std::fs::File::open(&temp_path).ok().and_then(|f| {
+    let first_bytes: Option<[u8; 16]> = std::fs::File::open(temp_path).ok().and_then(|f| {
         use std::io::Read;
         let mut buf = [0u8; 16];
         let mut f = f;
@@ -730,8 +719,6 @@ async fn download_single_attempt(
         // Check for HTML signatures: <!DOCTYPE, <html, <head
         let header = String::from_utf8_lossy(&bytes).to_lowercase();
         if header.contains("<!doctype") || header.contains("<html") || header.contains("<head") {
-            // Clean up temp file
-            let _ = std::fs::remove_file(&temp_path);
             log::error!(
                 "Downloaded file appears to be HTML (starts with '{}') for model {} from URL: {}",
                 header.trim(),
@@ -746,51 +733,48 @@ async fn download_single_attempt(
     }
 
     // Check if this is a zip file that needs extraction
-    let is_zip = url.to_lowercase().ends_with(".zip");
-    let final_path = if is_zip {
-        // For zip files, extract to the model directory
-        let extract_dir = model_path.clone();
-
+    if url.to_lowercase().ends_with(".zip") {
+        let extract_dir = model_path.to_path_buf();
         log::info!("Extracting zip file {:?} to {:?}", temp_path, extract_dir);
-
-        match extract_zip(&temp_path, &extract_dir) {
-            Ok(_) => {
-                // Delete the zip file after successful extraction
-                if let Err(e) = std::fs::remove_file(&temp_path) {
-                    log::warn!("Failed to delete zip file: {}", e);
-                }
-                log::info!("Zip file extracted successfully to {:?}", extract_dir);
-                extract_dir
-            }
-            Err(e) => {
-                // Clean up temp file on error
-                let _ = std::fs::remove_file(&temp_path);
-                return Err(format!("Failed to extract zip file: {}", e));
-            }
-        }
+        extract_zip(temp_path, &extract_dir)
+            .map_err(|e| format!("Failed to extract zip file: {}", e))?;
     } else {
-        // Rename temp file to final path for non-zip files
-        std::fs::rename(&temp_path, &model_path)
+        std::fs::rename(temp_path, model_path)
             .map_err(|e| format!("Failed to save file: {}", e))?;
-        model_path
-    };
+    }
 
-    log::info!(
-        "Model {} downloaded successfully to {:?}",
-        model_id,
-        final_path
-    );
+    Ok(model_path.to_path_buf())
+}
+
+fn emit_download_complete(app: &AppHandle, services: &AppServices, model_id: &str, path: &Path) {
+    if !is_llm_model(model_id) {
+        if let Ok(cache) = services.asr_models_cache.lock() {
+            cache.invalidate();
+        }
+    }
+    log::info!("Model {} downloaded successfully to {:?}", model_id, path);
 
     // Emit download complete event
     let _ = app.emit(
         "download-complete",
         &serde_json::json!({
             "modelId": model_id,
-            "path": final_path.to_string_lossy().to_string()
+            "path": path.to_string_lossy()
         }),
     );
+}
 
-    Ok(final_path)
+fn emit_download_cancelled(app: &AppHandle, model_id: &str) {
+    let _ = app.emit(
+        "download-cancelled",
+        &serde_json::json!({ "modelId": model_id, "downloaded": 0 }),
+    );
+}
+
+fn emit_download_progress(app: &AppHandle, progress: DownloadProgress) {
+    if let Err(e) = app.emit("download-progress", &progress) {
+        log::error!("Failed to emit progress event: {}", e);
+    }
 }
 
 /// Download model with automatic source selection
@@ -811,30 +795,14 @@ pub async fn download_model_with_source(
         prefer_china
     );
 
-    // Debug: 检查 is_llm_model 的返回值
+    let model_path = get_download_path(&model_id)?;
+    let registration = services
+        .download_cancel_manager
+        .register_download(&model_id, model_path.with_extension("tmp"))?;
+
     let is_llm = is_llm_model(&model_id);
-    log::info!(
-        "[DEBUG] is_llm_model('{}') = {}",
-        model_id,
-        is_llm
-    );
-
-    // Check if model already exists
-    // Use unified detection from preset table
-    let backend = match get_model_backend(&model_id) {
-        crate::backends::BackendType::TranscribeCpp => "transcribe_cpp",
-    };
-
-    if check_model_available_with_cache(&model_id, Some(backend), Some(&services)) {
-        let path = get_model_path_from_preset(&model_id)?;
-        // Debug: 检查 is_llm_model 的返回值
-        let is_llm = is_llm_model(&model_id);
-        log::info!(
-            "[DEBUG] is_llm_model('{}') = {}, backend = '{}'",
-            model_id,
-            is_llm,
-            backend
-        );
+    let backend = get_model_backend_str(&model_id);
+    if check_model_available_with_cache(&model_id, Some(&backend), Some(&services)) {
         // 如果是 ASR 模型，使缓存失效以确保前端获取最新状态
         if !is_llm {
             if let Ok(cache) = services.asr_models_cache.lock() {
@@ -845,14 +813,11 @@ pub async fn download_model_with_source(
         return Ok(DownloadResult {
             success: true,
             model_id,
-            path: Some(path.to_string_lossy().to_string()),
+            path: Some(model_path.to_string_lossy().to_string()),
             error: None,
             source: None,
         });
     }
-
-    // Register download for cancellation support
-    let cancel_signal = services.download_cancel_manager.register_download(&model_id);
 
     // Select best source
     let prefer_china_flag = prefer_china.unwrap_or(false);
@@ -891,12 +856,6 @@ pub async fn download_model_with_source(
     let mut cancelled = false;
 
     for source in sources_to_try {
-        // Check cancellation before each source
-        if cancel_signal.load(std::sync::atomic::Ordering::Acquire) {
-            cancelled = true;
-            break;
-        }
-
         log::info!(
             "Trying source '{}' for model {}: {}",
             source.name,
@@ -905,13 +864,13 @@ pub async fn download_model_with_source(
         );
 
         match download_with_retry(
-            &app,
             &model_id,
+            &model_path,
             &source.url,
-            None,
             2, // Only 2 retries per source to try more sources
             Some(&source.name),
-            Some(cancel_signal.clone()),
+            registration.cancel_signal.clone(),
+            |progress| emit_download_progress(&app, progress),
         )
         .await
         {
@@ -922,15 +881,7 @@ pub async fn download_model_with_source(
                     source.name,
                     model_id
                 );
-                // Clean up registration
-                services.download_cancel_manager.finish_download(&model_id);
-                // 如果是 ASR 模型，使缓存失效以确保前端获取最新状态
-                if !is_llm_model(&model_id) {
-                    if let Ok(cache) = services.asr_models_cache.lock() {
-                        cache.invalidate();
-                        log::info!("[ASR] Cache invalidated for downloaded model: {}", model_id);
-                    }
-                }
+                emit_download_complete(&app, &services, &model_id, &path);
                 return Ok(DownloadResult {
                     success: true,
                     model_id,
@@ -958,12 +909,10 @@ pub async fn download_model_with_source(
         }
     }
 
-    // Clean up registration
-    services.download_cancel_manager.finish_download(&model_id);
-
     // Handle cancellation
     if cancelled {
         log::info!("Download cancelled for model {}", model_id);
+        emit_download_cancelled(&app, &model_id);
         return Ok(DownloadResult {
             success: false,
             model_id,
@@ -1009,42 +958,41 @@ pub async fn download_model_from_url(
         url
     );
 
+    let model_path = get_download_path(&model_id)?;
+    let registration = services
+        .download_cancel_manager
+        .register_download(&model_id, model_path.with_extension("tmp"))?;
+
     // Check if model already exists
     // Use unified detection from preset table
-    let backend_type = backend.unwrap_or_else(|| {
-        match get_model_backend(&model_id) {
-            crate::backends::BackendType::TranscribeCpp => "transcribe_cpp".to_string(),
-        }
+    let backend_type = backend.unwrap_or_else(|| match get_model_backend(&model_id) {
+        crate::backends::BackendType::TranscribeCpp => "transcribe_cpp".to_string(),
     });
 
     if check_model_available_with_cache(&model_id, Some(&backend_type), Some(&services)) {
-        let path = get_model_path_from_preset(&model_id)?;
         return Ok(DownloadResult {
             success: true,
             model_id,
-            path: Some(path.to_string_lossy().to_string()),
+            path: Some(model_path.to_string_lossy().to_string()),
             error: None,
             source: Some("local".to_string()),
         });
     }
 
-    // Register download for cancellation support
-    let cancel_signal = services.download_cancel_manager.register_download(&model_id);
-
     // Download with retry
     match download_with_retry(
-        &app,
         &model_id,
+        &model_path,
         &url,
-        None,
         MAX_RETRY_ATTEMPTS,
         None,
-        Some(cancel_signal.clone()),
+        registration.cancel_signal.clone(),
+        |progress| emit_download_progress(&app, progress),
     )
     .await
     {
         Ok(path) => {
-            services.download_cancel_manager.finish_download(&model_id);
+            emit_download_complete(&app, &services, &model_id, &path);
             Ok(DownloadResult {
                 success: true,
                 model_id,
@@ -1054,20 +1002,12 @@ pub async fn download_model_from_url(
             })
         }
         Err(e) => {
-            services.download_cancel_manager.finish_download(&model_id);
-
             // Check if cancelled
             let cancelled = e.contains("cancelled by user");
 
             // Emit download error/cancelled event
             if cancelled {
-                let _ = app.emit(
-                    "download-cancelled",
-                    &serde_json::json!({
-                        "modelId": model_id,
-                        "downloaded": 0
-                    }),
-                );
+                emit_download_cancelled(&app, &model_id);
             } else {
                 let _ = app.emit(
                     "download-error",
@@ -1151,4 +1091,125 @@ pub fn get_downloading_model_ids(
     services: tauri::State<'_, crate::config::AppServices>,
 ) -> Result<Vec<String>, String> {
     Ok(services.download_cancel_manager.get_downloading_models())
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use crate::config::DownloadCancelManager;
+    use std::io::{BufRead, BufReader};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+
+    fn serve_once(respond: impl FnOnce(TcpStream) + Send + 'static) -> (String, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = BufReader::new(socket);
+            loop {
+                let mut line = String::new();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            respond(request.into_inner());
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn complete_response_is_saved_byte_for_byte() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("model.gguf");
+        let body = [0x42; 2048];
+        let (url, server) = serve_once(move |mut socket| {
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\n\r\n")
+                .unwrap();
+            socket.write_all(&body).unwrap();
+        });
+
+        let saved = download_single_attempt("model", &path, &url, None, |_| {})
+            .await
+            .unwrap();
+
+        server.join().unwrap();
+        assert_eq!(saved, path);
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn truncated_or_partial_responses_are_never_published() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("model.gguf");
+        for headers in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 2048\r\nContent-Range: bytes 0-2047/4096\r\n\r\n",
+        ] {
+            let (url, server) = serve_once(move |mut socket| {
+                socket.write_all(headers.as_bytes()).unwrap();
+                let _ = socket.write_all(&[0x42; 2048]);
+            });
+
+            assert!(download_single_attempt("model", &path, &url, None, |_| {}).await.is_err());
+
+            server.join().unwrap();
+            assert!(!path.exists());
+            assert!(!path.with_extension("tmp").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_stalled_body_removes_the_partial_file_before_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("model.gguf");
+        let temp_path = path.with_extension("tmp");
+        let manager = DownloadCancelManager::new();
+        let registration = manager
+            .register_download("model", temp_path.clone())
+            .unwrap();
+        let (release_server, server_released) = std::sync::mpsc::channel();
+        let (url, server) = serve_once(move |mut socket| {
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n")
+                .unwrap();
+            socket.write_all(&[0x42; 2048]).unwrap();
+            let _ = server_released.recv_timeout(Duration::from_secs(5));
+        });
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(4),
+            download_with_retry(
+                "model",
+                &path,
+                &url,
+                2,
+                None,
+                registration.cancel_signal.clone(),
+                |_| {
+                    assert!(temp_path.exists());
+                    assert!(manager
+                        .register_download("model", temp_path.clone())
+                        .is_err());
+                    assert!(manager.cancel_download("model"));
+                },
+            ),
+        )
+        .await
+        .unwrap();
+
+        release_server.send(()).unwrap();
+        server.join().unwrap();
+        assert!(result.unwrap_err().contains("cancelled by user"));
+        assert!(!path.exists());
+        assert!(!temp_path.exists());
+        drop(registration);
+        assert!(manager.register_download("model", temp_path).is_ok());
+    }
 }
