@@ -14,7 +14,18 @@ import { SettingsShortcut, SettingsSystem, SettingsPrompt, SettingsAbout, Settin
 import AboutMenu from './components/AboutMenu';
 import { useToast } from './components/ui/Toast';
 import { loadConfig, saveConfig, loadConfigWithNotice, parseModelId } from './services/config';
-import { subscribeToDownloadProgress, subscribeToDownloadComplete, subscribeToDownloadError, subscribeToDownloadCancelled, type DownloadProgress } from './services/downloader';
+import {
+  cancelModelDownload,
+  checkModelExists,
+  downloadModel,
+  downloadModelWithSource,
+  isChineseLanguage,
+  subscribeToDownloadProgress,
+  subscribeToDownloadComplete,
+  subscribeToDownloadError,
+  subscribeToDownloadCancelled,
+  type DownloadProgress,
+} from './services/downloader';
   import { updateTrayMenu } from './services/tray';
 import { useSceneShortcuts } from './hooks/useShortcut';
 import { useRecorder } from './hooks/useRecorder';
@@ -33,7 +44,6 @@ import {
 import { typeTextSafe, type InputOutcome } from './services/keyboard';
 import { showFloatPanel, hideFloatPanel } from './services/floatPanel';
 import { addHistoryRecord, loadHistory, clearHistory, deleteHistoryRecord } from './services/history';
-import { checkModelExists } from './services/downloader';
 import { switchAsrModel } from './services/whisper';
 import { processTextForSceneWithProgress } from './services/llm';
 import { preinitAudioCapture, checkMicrophonePermission, requestMicrophonePermission } from './services/audio';
@@ -154,6 +164,14 @@ function App() {
 
   // Global download state (persists across tab switches)
   const [downloadStates, setDownloadStates] = useState<Record<string, { downloading: boolean; progress?: DownloadProgress }>>({});
+  const pendingDownloads = useRef(new Set<string>());
+  const clearDownloadState = useCallback((modelId: string) => {
+    setDownloadStates(prev => {
+      const next = { ...prev };
+      delete next[modelId];
+      return next;
+    });
+  }, []);
 
   // Trigger model selection from App.tsx (used when download fails and user wants to select other model)
   const [triggerSelectModelSceneId, setTriggerSelectModelSceneId] = useState<string | null>(null);
@@ -648,6 +666,11 @@ function App() {
   useEffect(() => {
     let mounted = true;
 
+    // Local downloads retain their state until the IPC call settles.
+    const finishExternalDownload = (modelId: string) => {
+      if (!pendingDownloads.current.has(modelId)) clearDownloadState(modelId);
+    };
+
     const unlistenProgress = subscribeToDownloadProgress((progress) => {
       if (!mounted) return;
       setDownloadStates(prev => ({
@@ -658,11 +681,7 @@ function App() {
 
     const unlistenComplete = subscribeToDownloadComplete((event) => {
       if (!mounted) return;
-      setDownloadStates(prev => {
-        const next = { ...prev };
-        delete next[event.modelId];
-        return next;
-      });
+      finishExternalDownload(event.modelId);
       // Reload config to update downloaded status
       loadConfig()
         .then(cfg => {
@@ -743,12 +762,7 @@ function App() {
     const unlistenError = subscribeToDownloadError((event) => {
       if (!mounted) return;
       log.error(`Download failed for model ${event.modelId}: ${event.error}`);
-      // Clear download state
-      setDownloadStates(prev => {
-        const next = { ...prev };
-        delete next[event.modelId];
-        return next;
-      });
+      finishExternalDownload(event.modelId);
       // Show error dialog
       const modelName = config?.models?.find(m => m.id === event.modelId)?.name || event.modelId;
       setDownloadErrorInfo({ modelId: event.modelId, modelName, error: event.error });
@@ -758,12 +772,7 @@ function App() {
     const unlistenCancelled = subscribeToDownloadCancelled((event) => {
       if (!mounted) return;
       log.info(`Download cancelled for model ${event.modelId}`);
-      // Clear download state
-      setDownloadStates(prev => {
-        const next = { ...prev };
-        delete next[event.modelId];
-        return next;
-      });
+      finishExternalDownload(event.modelId);
     });
 
     return () => {
@@ -773,7 +782,7 @@ function App() {
       unlistenError.then(fn => fn());
       unlistenCancelled.then(fn => fn());
     };
-  }, [config?.models]);
+  }, [config?.models, clearDownloadState]);
 
   useEffect(() => {
     // Load config and history, start whisper server in background
@@ -1589,6 +1598,8 @@ function App() {
   }, [config?.scenes]);
 
   const handleDownload = async (model: Model) => {
+    if (pendingDownloads.current.has(model.id) || downloadStates[model.id]?.downloading) return;
+    pendingDownloads.current.add(model.id);
     log.debug(`Download model: ${model.id}, type: ${model.modelType}`);
     // Start download state
     setDownloadStates(prev => ({
@@ -1598,8 +1609,6 @@ function App() {
 
     // Trigger download via service - unified for both ASR and LLM
     try {
-      const { downloadModelWithSource, isChineseLanguage } = await import('./services/downloader');
-
       if (model.downloadUrls && model.downloadUrls.length > 0) {
         // Unified download - backend automatically detects path based on model_id/URL
         const preferChina = isChineseLanguage();
@@ -1607,29 +1616,19 @@ function App() {
         await downloadModelWithSource(model.id, model.downloadUrls, undefined, preferChina);
       } else {
         // Fallback to old method for models without downloadUrls
-        const { downloadModel } = await import('./services/downloader');
         await downloadModel(model.id);
       }
     } catch (err) {
       log.error(`Download failed: ${err}`);
-      setDownloadStates(prev => {
-        const next = { ...prev };
-        delete next[model.id];
-        return next;
-      });
+    } finally {
+      pendingDownloads.current.delete(model.id);
+      clearDownloadState(model.id);
     }
   };
 
   const handleDownloadCancel = async (modelId: string) => {
     log.debug(`Cancel download for model: ${modelId}`);
-    const { cancelModelDownload } = await import('./services/downloader');
     await cancelModelDownload(modelId);
-    // Clear download state immediately
-    setDownloadStates(prev => {
-      const next = { ...prev };
-      delete next[modelId];
-      return next;
-    });
   };
 
   const handleSaveScenes = async (scenes: Scene[]) => {

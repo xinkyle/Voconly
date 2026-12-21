@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
 
 use crate::backends::{BackendType, LoadStrategy};
 use crate::dictionary::UserDictionary;
@@ -220,46 +221,82 @@ impl Default for AsrModelsCache {
 }
 
 /// 下载取消管理器
-///
-/// 用于管理正在进行的下载任务，支持取消操作。
-/// 每个 download task 注册一个取消信号，前端可以通过命令取消下载。
 pub struct DownloadCancelManager {
-    /// 正在下载的任务: model_id -> 取消信号
-    /// 当信号被设置为 true 时，下载任务应该停止
-    cancel_signals: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    tasks: Mutex<HashMap<String, ActiveDownload>>,
+}
+
+struct ActiveDownload {
+    temp_path: PathBuf,
+    cancel_signal: watch::Sender<bool>,
+}
+
+/// Keeps the model and its temporary path reserved until the download exits.
+pub struct DownloadRegistration<'a> {
+    manager: &'a DownloadCancelManager,
+    model_id: String,
+    pub cancel_signal: watch::Receiver<bool>,
+}
+
+impl Drop for DownloadRegistration<'_> {
+    fn drop(&mut self) {
+        self.manager.tasks.lock().unwrap().remove(&self.model_id);
+        log::info!(
+            "[DownloadCancel] Cleaned up download task: {}",
+            self.model_id
+        );
+    }
 }
 
 impl DownloadCancelManager {
     /// 创建新的管理器
     pub fn new() -> Self {
         Self {
-            cancel_signals: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(HashMap::new()),
         }
     }
 
-    /// 注册一个下载任务，返回取消信号
-    ///
-    /// 调用方应在下载循环中检查此信号：
-    /// ```ignore
-    /// if cancel_signal.load(std::sync::atomic::Ordering::Relaxed) {
-    ///     // 清理临时文件，返回取消错误
-    /// }
-    /// ```
-    pub fn register_download(&self, model_id: &str) -> Arc<AtomicBool> {
-        let signal = Arc::new(AtomicBool::new(false));
-        let mut signals = self.cancel_signals.lock().unwrap();
-        signals.insert(model_id.to_string(), Arc::clone(&signal));
+    pub fn register_download(
+        &self,
+        model_id: &str,
+        temp_path: PathBuf,
+    ) -> Result<DownloadRegistration<'_>, String> {
+        let mut tasks = self.tasks.lock().unwrap();
+        // A preset ID and its default quantization can resolve to the same file.
+        if tasks.iter().any(|(id, task)| {
+            id == model_id
+                || task.temp_path == temp_path
+                || (cfg!(any(windows, target_os = "macos"))
+                    && task
+                        .temp_path
+                        .as_os_str()
+                        .eq_ignore_ascii_case(temp_path.as_os_str()))
+        }) {
+            return Err(format!("Model download already in progress: {}", model_id));
+        }
+
+        let (sender, receiver) = watch::channel(false);
+        tasks.insert(
+            model_id.to_owned(),
+            ActiveDownload {
+                temp_path,
+                cancel_signal: sender,
+            },
+        );
         log::info!("[DownloadCancel] Registered download task: {}", model_id);
-        signal
+        Ok(DownloadRegistration {
+            manager: self,
+            model_id: model_id.to_owned(),
+            cancel_signal: receiver,
+        })
     }
 
     /// 取消指定的下载任务
     ///
     /// 返回 true 如果任务存在并被取消，false 如果任务不存在
     pub fn cancel_download(&self, model_id: &str) -> bool {
-        let mut signals = self.cancel_signals.lock().unwrap();
-        if let Some(signal) = signals.get(model_id) {
-            signal.store(true, std::sync::atomic::Ordering::Release);
+        let tasks = self.tasks.lock().unwrap();
+        if let Some(task) = tasks.get(model_id) {
+            task.cancel_signal.send_replace(true);
             log::info!("[DownloadCancel] Cancel signal set for: {}", model_id);
             true
         } else {
@@ -268,35 +305,63 @@ impl DownloadCancelManager {
         }
     }
 
-    /// 检查下载任务是否被取消
-    pub fn is_cancelled(&self, model_id: &str) -> bool {
-        let signals = self.cancel_signals.lock().unwrap();
-        signals
-            .get(model_id)
-            .map(|s| s.load(std::sync::atomic::Ordering::Acquire))
-            .unwrap_or(false)
-    }
-
-    /// 完成下载后清理
-    ///
-    /// 下载成功或失败后都应调用此方法清理注册信息
-    pub fn finish_download(&self, model_id: &str) {
-        let mut signals = self.cancel_signals.lock().unwrap();
-        if signals.remove(model_id).is_some() {
-            log::info!("[DownloadCancel] Cleaned up download task: {}", model_id);
-        }
-    }
-
     /// 获取正在下载的任务列表
     pub fn get_downloading_models(&self) -> Vec<String> {
-        let signals = self.cancel_signals.lock().unwrap();
-        signals.keys().cloned().collect()
+        self.tasks.lock().unwrap().keys().cloned().collect()
     }
 }
 
 impl Default for DownloadCancelManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod download_cancel_tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_requests_keep_the_original_registration_until_it_exits() {
+        let manager = DownloadCancelManager::new();
+        let model_id = "Qwen3-ASR-1.7B-Q8_0";
+        let temp_path = PathBuf::from("models/Qwen3-ASR-1.7B-Q8_0.tmp");
+        let original = manager
+            .register_download(model_id, temp_path.clone())
+            .unwrap();
+
+        assert!(manager
+            .register_download(model_id, temp_path.clone())
+            .is_err());
+        assert!(manager
+            .register_download("Qwen3-ASR-1.7B", temp_path.clone())
+            .is_err());
+        assert_eq!(manager.get_downloading_models(), vec![model_id.to_string()]);
+        assert!(manager.cancel_download(model_id));
+        assert!(*original.cancel_signal.borrow());
+        assert!(manager
+            .register_download(model_id, temp_path.clone())
+            .is_err());
+
+        drop(original);
+        assert!(manager.get_downloading_models().is_empty());
+        let retry = manager.register_download(model_id, temp_path).unwrap();
+        assert!(!*retry.cancel_signal.borrow());
+    }
+
+    #[test]
+    fn different_quantizations_can_download_concurrently() {
+        let manager = DownloadCancelManager::new();
+        let first = manager
+            .register_download("model-Q8_0", PathBuf::from("model-Q8_0.tmp"))
+            .unwrap();
+        let second = manager
+            .register_download("model-F16", PathBuf::from("model-F16.tmp"))
+            .unwrap();
+
+        assert!(manager.cancel_download("model-Q8_0"));
+        assert!(*first.cancel_signal.borrow());
+        assert!(!*second.cancel_signal.borrow());
     }
 }
 
