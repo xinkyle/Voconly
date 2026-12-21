@@ -46,3 +46,10 @@ export async function resetInputMonitoringPermission(): Promise<void> {
     log.error(`resetInputMonitoringPermission failed: ${error}`);
   }
 }
+
+/**
+ * 打开 macOS 系统设置的麦克风权限页面（通过后端 open 命令，避免 opener URL scheme 白名单限制）
+ */
+export async function openMicrophoneSettings(): Promise<void> {
+  await invoke('open_microphone_settings');
+}

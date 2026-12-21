@@ -204,6 +204,7 @@ interface ProviderCardProps {
 }
 
 function ProviderCard({ provider, selected, onClick, onEdit }: ProviderCardProps) {
+  const { t } = useTranslation();
   const configured = provider.instance && provider.instance.enabled;
 
   const handleEditClick = (e: React.MouseEvent) => {
@@ -241,7 +242,7 @@ function ProviderCard({ provider, selected, onClick, onEdit }: ProviderCardProps
           className={`absolute top-1.5 p-1 text-gray-400 hover:text-emerald-600 hover:bg-emerald-100 rounded-lg transition-colors ${
             selected ? 'right-6' : 'right-1.5'
           }`}
-          title="编辑配置"
+          title={t('provider.editConfig')}
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -261,7 +262,7 @@ function ProviderCard({ provider, selected, onClick, onEdit }: ProviderCardProps
       {/* Description - only for unconfigured providers */}
       {!configured && provider.meta.description && (
         <p className="text-xs text-gray-500 mt-0.5 truncate">
-          {provider.meta.description}
+          {t(`provider.descriptions.${provider.meta.id}`, { defaultValue: provider.meta.description })}
         </p>
       )}
     </div>

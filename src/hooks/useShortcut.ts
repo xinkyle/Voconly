@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
+import i18n from '../i18n';
 import type { Scene } from '../types';
 import { createLogger } from '../services/log';
 import { mapRawCodeToKeyName, formatShortcut } from '../utils/keyboard';
@@ -260,8 +261,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       const conflictingScene = shortcutToSceneRef.current.get(shortcut);
       const displayShortcut = formatShortcut(shortcut);
       return conflictingScene
-        ? `快捷键 "${displayShortcut}" 已绑定到场景 "${conflictingScene}"`
-        : `快捷键 "${displayShortcut}" 已被使用`;
+        ? i18n.t('sceneForm.shortcutConflict', { shortcut: displayShortcut, name: conflictingScene })
+        : i18n.t('sceneForm.shortcutAlreadyInUse', { shortcut: displayShortcut });
     }
     return null;
   }, []);
@@ -1033,7 +1034,10 @@ export function useSceneShortcuts(
       (s) => s.shortcut === shortcut && s.id !== excludeSceneId && s.enabled
     );
     if (existingScene) {
-      return `快捷键 "${shortcut}" 已绑定到场景 "${existingScene.name}"`;
+      return i18n.t('sceneForm.shortcutConflict', {
+        shortcut: formatShortcut(shortcut),
+        name: existingScene.name,
+      });
     }
     return checkConflict(shortcut);
   }, [scenes, checkConflict]);

@@ -1,4 +1,5 @@
 import { useCallback, useState, useRef, useEffect } from 'react';
+import i18n from '../i18n';
 import {
   startRecording as startRecordingService,
   stopRecording as stopRecordingService,
@@ -106,7 +107,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorderReturn
         console.log(`[TIMING] [Recorder] 调用 startVadRecording 后 - elapsed: ${performance.now() - startTime}ms (invoke耗时: ${invokeEnd - invokeStart}ms)`);
 
         if (!success) {
-          const errMsg = '启动录音失败';
+          const errMsg = i18n.t('recorder.startFailed');
           setError(errMsg);
           onErrorRef.current?.(errMsg);
           return false;
@@ -123,7 +124,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorderReturn
         const hasPermission = await requestMicrophonePermission();
         log.debug(`Permission result: ${hasPermission}`);
         if (!hasPermission) {
-          const errMsg = '无法获取麦克风权限，请检查系统设置';
+          const errMsg = i18n.t('recorder.micPermissionDenied');
           log.error('Permission denied');
           setError(errMsg);
           onErrorRef.current?.(errMsg);
@@ -135,7 +136,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorderReturn
         const success = await startRecordingService({ maxDuration, deviceId });
         log.debug(`startRecordingService result: ${success}`);
         if (!success) {
-          const errMsg = '启动录音失败';
+          const errMsg = i18n.t('recorder.startFailed');
           log.error('startRecordingService failed');
           setError(errMsg);
           onErrorRef.current?.(errMsg);
@@ -196,7 +197,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorderReturn
           onRecordingStoppedRef.current?.(audioData);
           log.debug('onRecordingStopped callback completed');
         } else {
-          const errMsg = '录音数据为空';
+          const errMsg = i18n.t('recorder.emptyAudio');
           log.error('Recording failed: audioData is null/empty, calling onError');
           setError(errMsg);
           onErrorRef.current?.(errMsg);

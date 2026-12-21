@@ -57,6 +57,7 @@
       "openDirectory": "Open Directory",
       "loadingSystem": "Loading system settings...",
       "autostartTip": "Note: Auto-start requires adding a registry entry. It will be removed when disabled.",
+      "autostartTipMac": "Note: Auto-start adds Voconly to Login Items. It will be removed when disabled.",
       "loadAutostartError": "Failed to load auto-start status",
       "setAutostartError": "Failed to set auto-start",
       "openLogDirError": "Failed to open log directory",
@@ -82,6 +83,10 @@
       "editPrompt": "Edit Prompt"
     },
     "about": {
+      "intro": "<brand>Voconly</brand> is a free, open-source voice typing app that runs on your device.",
+      "features": "Dictate in any app. Voconly transcribes your speech locally, then AI can polish, translate, or organize the text.",
+      "privacy": "Local transcription keeps your audio on your device.",
+      "license": "MIT License.",
       "subtitle": "Local voice-to-text desktop app, a local-first AI voice input assistant",
       "update": "Update",
       "currentVersion": "Current version v{{version}}",
@@ -162,7 +167,6 @@
       "parakeet-unified-en-0.6b-Q5_K_M": "English specialized optimization, supports streaming inference, 160ms minimum latency",
       "whisper-large-v3-turbo-Q5_K_M": "99 languages coverage, built-in translation"
     },
-    "recommended": "Recommended",
     "configured": "Configured",
     "setup": "Setup",
     "downloadModel": "Download Model",
@@ -186,6 +190,7 @@
     "clickToSelect": "Click to select model",
     "selectModelFirst": "Please select and download a voice model first",
     "pressAnyKey": "Press...",
+    "releaseKeysToConfirm": "Release to confirm",
     "autoCancelHint": "Press any key to set shortcut, auto-cancel in 5 seconds",
     "enable": "Enable",
     "language": "Language",
@@ -237,6 +242,7 @@
     }
   },
   "memory": {
+    "searchResults": "Results: {{count}}",
     "title": "History Records",
     "subtitle": "View your voice input history",
     "search": "Search history",
@@ -361,9 +367,15 @@
       "transcribing": "Transcribing..."
     },
     "progress": {
+      "initializing": "Initializing...",
       "title": "Transcribing...",
       "remaining": "Estimated remaining time",
       "cancel": "Cancel"
+    },
+    "duration": {
+      "seconds": "{{count}}s",
+      "minutesSeconds": "{{minutes}}m {{seconds}}s",
+      "minutes": "{{count}}m"
     },
     "history": {
       "title": "File Transcription History",
@@ -385,9 +397,14 @@
   },
   "modelConfig": {
     "title": "Voice Model Configuration",
-    "subtitle": "Configure voice recognition and LLM models for your needs",
+    "subtitle": "Download and manage local speech-to-text models for voice input",
     "asrTitle": "Speech-to-Text Models",
-    "asrSubtitle": "Core speech recognition engine, at least one required. Hover over the ⓘ icon for more model download options",
+    "asrSubtitle": "Select a model below to download. Hover over ⓘ for more download sources",
+    "required": "Required",
+    "modelScope": "ModelScope",
+    "modelNotFound": "Model not found: {{id}}",
+    "modelAlreadyDownloaded": "Model already downloaded: {{name}}",
+    "triggerDownloadFailed": "Failed to start download",
     "asrRequired": "ASR Model Required",
     "asrRequiredDesc": "Please select and download a speech model from below. This is required to use voice input.",
     "llmTitle": "Local LLM Models",
@@ -422,10 +439,13 @@
     "modelFileNotFoundDesc": "The model file has been removed, please re-download"
   },
   "dialog": {
-    "modelNotDownloaded": "Model not downloaded",
+    "modelNotDownloaded": "Model Not Downloaded",
     "modelNotDownloadedDesc": "The model \"{{name}}\" is not downloaded. Go to download?",
+    "noModelSelected": "No Voice Model Selected",
+    "noModelSelectedDesc": "Please select and download a speech recognition model before using voice input.",
     "cancel": "Cancel",
-    "goToDownload": "Go to Download"
+    "goToDownload": "Go to Download",
+    "goToSelectModel": "Select Model"
   },
   "toast": {
     "sceneDisabled": "Scene disabled",
@@ -457,12 +477,32 @@
     "deleting": "Deleting...",
     "edit": "Edit",
     "add": "Add",
-    "close": "Close"
+    "close": "Close",
+    "selectPlaceholder": "Select...",
+    "unknown": "Unknown"
   },
   "provider": {
+    "apiAddressNotEditable": "This provider uses a fixed API address.",
+    "baseUrl": "Base URL",
+    "descriptions": {
+      "ollama": "Run open-source models locally without an API key",
+      "openai": "Cloud models including GPT-4 and GPT-3.5",
+      "deepseek": "High-performance models with strong Chinese language support",
+      "gemini": "Multimodal models from Google",
+      "glm": "GLM models from Zhipu AI",
+      "minimax": "Hailuo language models from MiniMax",
+      "kimi": "Long-context models from Moonshot AI",
+      "qwen": "Qwen models from Alibaba Cloud",
+      "claude": "Claude models from Anthropic",
+      "groq": "High-speed inference platform",
+      "openrouter": "Access multiple models through one API",
+      "cerebras": "Low-latency inference",
+      "yi": "Yi models from 01.AI",
+      "custom": "Custom API endpoint"
+    },
     "configure": "Configure {{name}}",
     "configureApi": "Configure {{name}} API",
-    "apiAddress": "API AddrBase URL",
+    "apiAddress": "API Base URL",
     "baseUrlHint": "Enter API endpoint URL, e.g. http://127.0.0.1:3425/v1",
     "apiKey": "API Key",
     "apiKeyOptional": "API Key (Optional)",
@@ -478,6 +518,7 @@
     "foundModels": "Found {{count}} available models",
     "enableProvider": "Enable this Provider",
     "deleteConfig": "Delete configuration",
+    "editConfig": "Edit configuration",
     "confirmDelete": "Are you sure you want to delete the configuration for {{name}}?",
     "openaiKeyFormat": "OpenAI API keys must start with \"sk-\"",
     "deepseekKeyFormat": "DeepSeek API keys must start with \"sk-\"",
@@ -614,6 +655,8 @@
     "shortcutPlaceholder": "Click to input shortcut",
     "shortcutRequired": "Please enter shortcut",
     "shortcutConflict": "Shortcut \"{{shortcut}}\" is already used by \"{{name}}\"",
+    "shortcutConflictLocal": "This shortcut is already used by another scene",
+    "shortcutAlreadyInUse": "Shortcut \"{{shortcut}}\" is already in use",
     "shortcutConflictTip": "Tip: You can change the shortcut or edit existing scenes to resolve conflicts",
     "shortcutSupport": "Supports: digits (0-9), letters (A-Z), F1-F12, arrow keys, modifiers (Ctrl/Alt/Shift/Win). Supports combinations like Ctrl+Shift+A, RightAlt+/",
     "pressKey": "Press a key...",
@@ -657,6 +700,7 @@
     "cannotChangeWhileRecording": "Cannot change shortcut while recording",
     "clickToSwitchModel": "Click to switch model",
     "pressKey": "Press key",
+    "notSet": "Not set",
     "llmConfig": "LLM Config",
     "deleteScene": "Delete scene",
     "delete": "Delete",
@@ -708,7 +752,7 @@
     "autoFollowSystemDesc": "Use the default input device in system settings",
     "unknownDevice": "Unknown device",
     "selected": "Selected",
-    "tip": "Tip: Select \"Auto\" to use the default microphone in Windows settings",
+    "tip": "Tip: Select \"Auto\" to use the default microphone in system settings",
     "deviceRemoved": "Device Removed",
     "deviceRemovedDesc": "Selected microphone has been disconnected, switched to follow system"
   },
@@ -748,6 +792,7 @@
     "waitingForTranscribe": "Waiting for transcription..."
   },
   "update": {
+    "checking": "Checking for updates...",
     "newVersionAvailable": "New Version Available",
     "newVersionBadge": "New Version",
     "versionCompare": "Current: {{current}}, Latest: {{new}}",
@@ -770,15 +815,29 @@
     "grant": "Grant Permission",
     "requesting": "Requesting...",
     "skip": "Skip",
-    "deniedHint": "You previously denied microphone permission. Please enable it in system settings.",
+    "deniedHint": "You previously denied microphone permission. Please enable it in System Settings.",
     "error": "Permission request failed. Please try again.",
-    "openSettings": "Open System Settings"
+    "openSettings": "Open Settings",
+    "openSettingsFailed": "Unable to open System Settings. Please go to System Settings > Privacy & Security > Microphone."
   },
   "accessibility": {
+    "modalTitle": "Accessibility permission required",
+    "modalDescription": "Allow Accessibility access so Voconly can paste text at your cursor.",
+    "modalHint": "Once enabled, Voconly will paste the transcript when you finish recording.",
+    "skip": "Not now",
+    "authorize": "Open Settings",
+    "authorizeHint": "Turn on Voconly under Accessibility in System Settings.",
+    "bannerText": "Allow Accessibility access to paste text automatically.",
+    "keyhookBannerTitle": "Input Monitoring permission required",
+    "keyhookBannerText": "Allow Voconly under Input Monitoring to use global shortcuts.",
+    "keyhookAuthorizeHint": "Turn on Voconly under Input Monitoring in System Settings.",
+    "dismiss": "Not now",
+    "pasteFailedToast": "Automatic pasting requires Accessibility access. Text copied. Press ⌘V to paste.",
     "permissionGranted": "Permission Granted",
     "restartRequired": "Please restart the app to take effect",
     "restartNow": "Restart Now",
-    "later": "Restart Later"
+    "later": "Restart Later",
+    "restartFailed": "Restart failed: {{error}}"
   },
   "download": {
     "errorTitle": "Download Failed",
@@ -800,7 +859,34 @@
     "github": "github.com/xinkyle/Voconly",
     "acknowledgments": "Acknowledgments",
     "licenseLabel": "License",
-    "license": "MIT License"
+    "license": "MIT License",
+    "starOnGitHub": "Star Voconly on GitHub ⭐",
+    "copyEmail": "Copy email"
+  },
+  "tutorial": {
+    "skip": "Skip",
+    "next": "Next",
+    "prev": "Previous",
+    "done": "Done",
+    "steps": {
+      "asr": {
+        "title": "Voice Recognition Model",
+        "description": "Click here to choose a speech-to-text AI model. A green dot means the model is loaded and ready to use."
+      },
+      "llm": {
+        "title": "AI Service Configuration",
+        "description": "Click here to configure an LLM service to polish, translate, or summarize your transcribed text."
+      },
+      "scenes": {
+        "title": "Scene Shortcuts",
+        "description": "Each scene has its own shortcut. Press it to start recording, and press again to stop and output text."
+      }
+    }
+  },
+  "recorder": {
+    "startFailed": "Failed to start recording",
+    "micPermissionDenied": "Unable to access microphone. Please check system settings.",
+    "emptyAudio": "Recorded audio is empty"
   },
   "languages": {
     "auto": "Auto Detect",

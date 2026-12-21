@@ -51,7 +51,7 @@ export default function FileResultDialog({ record, busy, canProcess, onProcess, 
         </div>
         {record.aiStatus === 'error' && <p role="alert" className="text-sm text-amber-800 bg-amber-50 p-3 rounded-lg mb-3">{t('file.ai.failedPreserved')} {error}</p>}
         {tab === 'ai' && <p className="text-xs text-gray-500 mb-3">{record.aiPromptName} · {record.aiModelId}</p>}
-        <div className="whitespace-pre-wrap break-words overflow-y-auto flex-1 min-h-[160px] text-sm leading-7 border rounded-xl p-4">{text}</div>
+        <div className="whitespace-pre-wrap break-words overflow-y-auto flex-1 min-h-[160px] text-sm leading-7 border rounded-xl p-4 select-text">{text}</div>
         <div className="flex items-center justify-end gap-2 mt-4">
           <button disabled={busy || !canProcess} onClick={() => setShowProcessConfirm(true)}
             className="px-2.5 py-2 text-xs rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed">

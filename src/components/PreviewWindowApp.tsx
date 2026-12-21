@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { createLogger } from '../services/log';
 
@@ -11,6 +12,7 @@ interface PreviewTextPayload {
 }
 
 export default function PreviewWindowApp() {
+  const { t, i18n } = useTranslation();
   log.debug('===== PreviewWindowApp component mounting =====');
   log.debug('Current window label: "preview" (expected)');
 
@@ -126,6 +128,17 @@ export default function PreviewWindowApp() {
     };
   }, []);
 
+  // 监听语言变化（主窗口切换语言时，预览窗口同步）
+  useEffect(() => {
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'i18nextLng' && e.newValue) {
+        i18n.changeLanguage(e.newValue);
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [i18n]);
+
   // 自动滚动到最新文字
   useEffect(() => {
     if (textRef.current && text) {
@@ -147,7 +160,7 @@ export default function PreviewWindowApp() {
       <div className={`preview-window ${isHiding ? 'animate-fade-out' : 'animate-fade-in'}`}>
         <div className="preview-text" ref={textRef}>
           {text || (
-            <span className="preview-empty">等待转录...</span>
+            <span className="preview-empty">{t('transcribe.waitingForTranscribe')}</span>
           )}
         </div>
       </div>

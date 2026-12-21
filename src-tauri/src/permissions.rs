@@ -316,6 +316,29 @@ pub fn reset_input_monitoring(identifier: &str) {
     reset_tcc_service("ListenEvent", identifier);
 }
 
+/// 打开 macOS 系统设置的「隐私与安全性 > 麦克风」页面（仅 macOS 有效）
+#[cfg(target_os = "macos")]
+pub fn open_microphone_settings() -> Result<(), String> {
+    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .status()
+        .map_err(|e| format!("Failed to launch System Settings: {}", e))?;
+
+    if status.success() {
+        log::info!("[Permissions] Opened macOS Microphone settings");
+        Ok(())
+    } else {
+        Err(format!("open command exited with status: {}", status))
+    }
+}
+
+/// 非 macOS 平台无需打开 macOS 系统设置
+#[cfg(not(target_os = "macos"))]
+pub fn open_microphone_settings() -> Result<(), String> {
+    Ok(())
+}
+
 /// 非 macOS 平台没有 TCC 权限体系，恒为已授权
 #[cfg(not(target_os = "macos"))]
 pub fn ax_is_trusted(_prompt: bool) -> bool {

@@ -523,6 +523,12 @@ fn check_signature_changed() -> bool {
     permissions::check_signature_changed()
 }
 
+/// 打开系统设置的麦克风权限页面（仅 macOS 有效）
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    permissions::open_microphone_settings()
+}
+
 #[cfg(windows)]
 #[tauri::command]
 async fn simulate_input(app: AppHandle, text: String) -> Result<text_input::InputOutcome, String> {
@@ -2243,6 +2249,7 @@ fn main() {
             request_accessibility_permission,
             reset_input_monitoring_permission,
             check_signature_changed,
+            open_microphone_settings,
             load_config,
             save_config,
             get_model_storage_path,
@@ -2419,16 +2426,22 @@ fn main() {
             // It will be shown after the page loads (via on_page_load event)
             // unless minimize_to_tray_on_startup is enabled
             let main_window_start = Instant::now();
-            let main_window = WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let main_builder = WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default());
+            #[cfg(target_os = "macos")]
+            let main_builder = main_builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(20.0, 22.0));
+            let main_window = main_builder
                 .title("Voconly - 语音输入")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(800.0, 600.0)
                 .resizable(true)
                 .fullscreen(false)
-                .decorations(false)
-                .shadow(false) // 禁用系统阴影，使用 CSS 控制边框和阴影
+                .decorations(cfg!(target_os = "macos"))
+                .shadow(cfg!(target_os = "macos")) // macOS 保留原生阴影与缩放边框；其他平台禁用系统阴影由 CSS 控制
                 .always_on_top(false)
-                .transparent(true) // 透明窗口，让 CSS 控制外观，确保跨平台一致
+                .transparent(!cfg!(target_os = "macos")) // macOS 使用原生不透明窗口；其他平台透明由 CSS 控制外观
                 .skip_taskbar(false)
                 .visible(false) // Initially hidden, show after page loads
                 .center()
@@ -2446,7 +2459,8 @@ fn main() {
                 .build()
                 .expect("Failed to create main window");
 
-            // 透明窗口：背景色完全透明，由 HTML/CSS 控制外观
+            // 非 macOS 透明窗口：背景色完全透明，由 HTML/CSS 控制外观
+            #[cfg(not(target_os = "macos"))]
             let _ = main_window
                 .set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
 
@@ -2541,11 +2555,16 @@ fn main() {
 
             // Build tray and store in app state
             // 使用 include_image! 加载高质量 ICO 图标（包含所有尺寸）
+            #[cfg(not(target_os = "macos"))]
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.ico"))
                 .expect("Failed to load tray icon");
+            #[cfg(target_os = "macos")]
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-macos.png"))
+                .expect("Failed to load macOS tray icon");
 
             let built_tray = TrayIconBuilder::new()
                 .icon(tray_icon)
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| {

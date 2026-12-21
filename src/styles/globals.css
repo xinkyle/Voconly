@@ -9,6 +9,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   /* 标题使用 Inter 字体 */
@@ -27,6 +29,19 @@
     @apply text-gray-900 antialiased;
     /* 透明背景，让 App.tsx 中的容器背景色生效 */
     background: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
   }
 
   /* Hide scrollbar for all elements */

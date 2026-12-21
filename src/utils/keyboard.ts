@@ -1,6 +1,7 @@
 /**
  * Keyboard utility functions for shortcut handling
  */
+import i18n from '../i18n';
 
 /**
  * Windows 键码映射表
@@ -283,31 +284,34 @@ export function mapRawCodeToKeyName(rawCode: number, isMac: boolean): string | n
  * 将 keyhook 的 keycode 转换为显示名称
  */
 export function getKeycodeDisplayName(keycode: string, isMac: boolean): string {
+  const left = i18n.t('keyboard.left');
+  const right = i18n.t('keyboard.right');
+
   // macOS 修饰键映射
   if (isMac) {
     switch (keycode) {
-      case 'LeftOption': return '左 Option';
-      case 'RightOption': return '右 Option';
-      case 'LeftCmd': return '左 Cmd';
-      case 'RightCmd': return '右 Cmd';
-      case 'LeftCtrl': return '左 Ctrl';
-      case 'RightCtrl': return '右 Ctrl';
-      case 'LeftShift': return '左 Shift';
-      case 'RightShift': return '右 Shift';
+      case 'LeftOption': return `${left} Option`;
+      case 'RightOption': return `${right} Option`;
+      case 'LeftCmd': return `${left} Cmd`;
+      case 'RightCmd': return `${right} Cmd`;
+      case 'LeftCtrl': return `${left} Ctrl`;
+      case 'RightCtrl': return `${right} Ctrl`;
+      case 'LeftShift': return `${left} Shift`;
+      case 'RightShift': return `${right} Shift`;
       case 'Fn': return 'Fn';
     }
   }
 
   // Windows 修饰键映射
   switch (keycode) {
-    case 'LeftAlt': return '左 Alt';
-    case 'RightAlt': return '右 Alt';
-    case 'LeftWindows': return '左 Win';
-    case 'RightWindows': return '右 Win';
-    case 'LeftCtrl': return '左 Ctrl';
-    case 'RightCtrl': return '右 Ctrl';
-    case 'LeftShift': return '左 Shift';
-    case 'RightShift': return '右 Shift';
+    case 'LeftAlt': return `${left} Alt`;
+    case 'RightAlt': return `${right} Alt`;
+    case 'LeftWindows': return `${left} Win`;
+    case 'RightWindows': return `${right} Win`;
+    case 'LeftCtrl': return `${left} Ctrl`;
+    case 'RightCtrl': return `${right} Ctrl`;
+    case 'LeftShift': return `${left} Shift`;
+    case 'RightShift': return `${right} Shift`;
   }
 
   // 功能键
@@ -434,19 +438,22 @@ export function formatShortcut(shortcut: string): string {
  * 格式化单个键用于显示（简单版本，用于 formatShortcut）
  */
 function formatKeyDisplay(key: string): string {
-  if (key === 'AltRight' || key === 'RightAlt') return '右 Alt';
-  if (key === 'AltLeft' || key === 'LeftAlt') return '左 Alt';
-  if (key === 'ControlRight' || key === 'RightCtrl') return '右 Ctrl';
-  if (key === 'ControlLeft' || key === 'LeftCtrl') return '左 Ctrl';
-  if (key === 'ShiftRight' || key === 'RightShift') return '右 Shift';
-  if (key === 'ShiftLeft' || key === 'LeftShift') return '左 Shift';
-  if (key === 'MetaRight' || key === 'RightWindows') return '右 Win';
-  if (key === 'MetaLeft' || key === 'LeftWindows') return '左 Win';
+  const left = i18n.t('keyboard.left');
+  const right = i18n.t('keyboard.right');
+
+  if (key === 'AltRight' || key === 'RightAlt') return `${right} Alt`;
+  if (key === 'AltLeft' || key === 'LeftAlt') return `${left} Alt`;
+  if (key === 'ControlRight' || key === 'RightCtrl') return `${right} Ctrl`;
+  if (key === 'ControlLeft' || key === 'LeftCtrl') return `${left} Ctrl`;
+  if (key === 'ShiftRight' || key === 'RightShift') return `${right} Shift`;
+  if (key === 'ShiftLeft' || key === 'LeftShift') return `${left} Shift`;
+  if (key === 'MetaRight' || key === 'RightWindows') return `${right} Win`;
+  if (key === 'MetaLeft' || key === 'LeftWindows') return `${left} Win`;
   if (key === 'RightOption' || key === 'LeftOption') {
-    return key === 'RightOption' ? '右 Option' : '左 Option';
+    return key === 'RightOption' ? `${right} Option` : `${left} Option`;
   }
   if (key === 'RightCmd' || key === 'LeftCmd') {
-    return key === 'RightCmd' ? '右 Cmd' : '左 Cmd';
+    return key === 'RightCmd' ? `${right} Cmd` : `${left} Cmd`;
   }
   if (/^F\d+$/.test(key)) return key;
 
@@ -500,8 +507,8 @@ export function parseShortcutForDisplay(
   t?: (key: string) => string
 ): { prefix: string; main: string } {
   // 获取翻译后的"左"/"右"
-  const leftText = t ? t('keyboard.left') : '左';
-  const rightText = t ? t('keyboard.right') : '右';
+  const leftText = t ? t('keyboard.left') : i18n.t('keyboard.left');
+  const rightText = t ? t('keyboard.right') : i18n.t('keyboard.right');
 
   // 检查是否为组合键（包含 + 分隔符）
   if (shortcut.includes('+')) {

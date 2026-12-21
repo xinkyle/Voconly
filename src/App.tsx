@@ -152,6 +152,20 @@ function App() {
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [pendingModelName, setPendingModelName] = useState<string>('');
 
+  // Close model dialog on Escape
+  useEffect(() => {
+    if (!showModelDialog) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowModelDialog(false);
+        setPendingModelId(null);
+        setPendingModelName('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showModelDialog]);
+
   // Global download state (persists across tab switches)
   const [downloadStates, setDownloadStates] = useState<Record<string, { downloading: boolean; progress?: DownloadProgress }>>({});
 
@@ -562,8 +576,8 @@ function App() {
           const model = config?.models?.find(m => m.id === asrModelId);
           const modelName = model?.name || asrModelId;
           const memoryMatch = errorMsg.match(/需要约 (\d+MB).*可用 (\d+MB)/);
-          const requiredMemory = memoryMatch?.[1] || '未知';
-          const availableMemory = memoryMatch?.[2] || '未知';
+          const requiredMemory = memoryMatch?.[1] || i18n.t('common.unknown');
+          const availableMemory = memoryMatch?.[2] || i18n.t('common.unknown');
 
           // 隐藏浮窗
           await hideFloatPanel('memory-error');
@@ -618,8 +632,8 @@ function App() {
 
           // 提取内存信息
           const memoryMatch = errorMsg.match(/需要约 (\d+MB).*可用 (\d+MB)/);
-          const requiredMemory = memoryMatch?.[1] || '未知';
-          const availableMemory = memoryMatch?.[2] || '未知';
+          const requiredMemory = memoryMatch?.[1] || i18n.t('common.unknown');
+          const availableMemory = memoryMatch?.[2] || i18n.t('common.unknown');
 
           // 显示内存错误对话框
           setMemoryError({
@@ -1390,8 +1404,8 @@ function App() {
         const model = config?.models?.find(m => m.id === asrModelId);
         const modelName = model?.name || asrModelId;
         const memoryMatch = errorMsg.match(/需要约 (\d+MB).*可用 (\d+MB)/);
-        const requiredMemory = memoryMatch?.[1] || '未知';
-        const availableMemory = memoryMatch?.[2] || '未知';
+        const requiredMemory = memoryMatch?.[1] || i18n.t('common.unknown');
+        const availableMemory = memoryMatch?.[2] || i18n.t('common.unknown');
 
         setMemoryError({
           visible: true,
@@ -1491,6 +1505,15 @@ function App() {
         log.error(`[HANDLE_SHORTCUT] stop() failed with error: ${error}`);
       }
     } else {
+      // 未配置语音模型时直接提示选择，避免先闪烁录音浮窗
+      if (!fullModelId) {
+        setPendingModelId(null);
+        setPendingModelName('');
+        setShowModelDialog(true);
+        isProcessingShortcutRef.current = false;
+        return;
+      }
+
       log.info('[HANDLE_SHORTCUT] Starting recording with optimistic UI...');
       // 1. Immediately show float panel (Optimistic UI)
       // 【修复】传入配置中的 segment_transcribe 值,确保状态指示器正确显示
@@ -1656,18 +1679,24 @@ function App() {
     await saveConfig(newConfig);
   }, [config]);
 
+  const isMacOS = navigator.userAgent.includes('Macintosh');
+  const windowClass = `h-screen flex overflow-hidden bg-[#F5F5F7]${isMacOS ? '' : ' rounded-xl border border-gray-400'}`;
+  const contentClass = `flex-1 flex flex-col bg-white rounded-l-2xl${isMacOS ? '' : ' rounded-r-xl'}`;
+  const logoRowClass = 'h-9 flex items-center px-5 select-none pt-3.5';
+
   if (loading) {
     return (
-      <div className="h-screen flex overflow-hidden bg-[#F5F5F7] rounded-xl border border-gray-400">
+      <div className={windowClass}>
         {/* 左侧 */}
         <div className="flex flex-col w-[240px] flex-shrink-0 bg-[#F5F5F7]">
+          {isMacOS && <div className="h-7 flex-shrink-0 select-none" data-tauri-drag-region />}
           {/* Logo + 标题 */}
           <div
-            className="h-9 flex items-center px-5 select-none pt-3.5"
+            className={logoRowClass}
             data-tauri-drag-region
           >
-            <LogoIcon className="w-5 h-5" />
-            <span className="text-sm text-gray-700 font-medium ml-2">Voconly</span>
+            <LogoIcon className="w-5 h-5 pointer-events-none" />
+            <span className="text-sm text-gray-700 font-medium ml-2 pointer-events-none">Voconly</span>
           </div>
 
           {/* Logo（重复显示） */}
@@ -1680,7 +1709,7 @@ function App() {
         </div>
 
         {/* 右侧 - 白色卡片 */}
-        <div className="flex-1 flex flex-col bg-white rounded-tl-2xl rounded-tr-xl rounded-bl-2xl rounded-br-xl">
+        <div className={contentClass}>
           {/* 顶部 - 空白 */}
           <div className="h-9 select-none" data-tauri-drag-region />
 
@@ -1779,16 +1808,18 @@ function App() {
   };
 
   return (
-    <div className="h-screen flex overflow-hidden bg-[#F5F5F7] rounded-xl border border-gray-400">
+    <div className={windowClass}>
       {/* 左侧 - Logo + 标题 + 导航 */}
       <div className="flex flex-col w-[240px] flex-shrink-0 bg-[#F5F5F7]">
+        {/* macOS 交通灯所在顶部栏（右侧空白可拖动窗口） */}
+        {isMacOS && <div className="h-7 flex-shrink-0 select-none" data-tauri-drag-region />}
         {/* 顶部 - Logo + 标题（可拖动） */}
         <div
-          className="h-9 flex items-center px-5 select-none pt-3.5"
+          className={logoRowClass}
           data-tauri-drag-region
         >
-          <LogoIcon className="w-5 h-5" />
-          <span className="text-sm text-gray-700 font-medium ml-2">Voconly</span>
+          <LogoIcon className="w-5 h-5 pointer-events-none" />
+          <span className="text-sm text-gray-700 font-medium ml-2 pointer-events-none">Voconly</span>
           {/* Update indicator */}
           {hasUpdate && (
             <button
@@ -1809,42 +1840,87 @@ function App() {
       </div>
 
       {/* 右侧 - 完整的白色卡片 */}
-      <div className="flex-1 flex flex-col bg-white rounded-tl-2xl rounded-tr-xl rounded-bl-2xl rounded-br-xl">
+      <div className={contentClass}>
         {/* 顶部 - 窗口控制按钮（可拖动） */}
         <div
           className="h-9 flex items-center justify-end select-none pt-3.5"
           data-tauri-drag-region
         >
           {/* 窗口控制按钮 */}
-          <div className="flex gap-1 pr-3">
-            <button
-              onClick={handleMinimize}
-              className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
-              </svg>
-            </button>
-            <button
-              onClick={handleMaximize}
-              className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
-              </svg>
-            </button>
-            <button
-              onClick={handleClose}
-              className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+          {!isMacOS && (
+            <div className="flex gap-1 pr-3">
+              <button
+                onClick={handleMinimize}
+                className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+                </svg>
+              </button>
+              <button
+                onClick={handleMaximize}
+                className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                </svg>
+              </button>
+              <button
+                onClick={handleClose}
+                className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 内容区 */}
+        {/* Accessibility Permission Banner (macOS only) */}
+        {showAccessibilityBanner && (
+          <AccessibilityBanner
+            mode="accessibility"
+            onAuthorize={async () => {
+              // 打开系统设置让用户授权
+              await requestAccessibilityPermission();
+              // 用户将在系统设置中授权，返回应用后会触发窗口焦点事件
+              // 焦点事件会检查权限状态并显示重启对话框
+            }}
+            onDismiss={() => setShowAccessibilityBanner(false)}
+          />
+        )}
+
+        {/* Keyhook Permission Banner (macOS Input Monitoring) */}
+        {showKeyhookBanner && (
+          <AccessibilityBanner
+            mode="keyhook"
+            onAuthorize={async () => {
+              // 输入监控权限需要先有辅助功能权限
+              const axGranted = await checkAccessibilityPermission();
+              if (!axGranted) {
+                // 辅助功能未授权，显示辅助功能横幅
+                setShowKeyhookBanner(false);
+                setShowAccessibilityBanner(true);
+                return;
+              }
+              // 重置输入监控条目，然后重启键盘监听触发授权引导
+              await resetInputMonitoringPermission();
+              try {
+                const { commands } = await import('@tauri-keyhook');
+                await commands.startListen();
+                log.info('Keyhook restarted after resetting input monitoring');
+                // 用户将在系统设置中授权，返回应用后会触发窗口焦点事件
+                // 焦点事件会检查权限状态并显示重启对话框
+              } catch (err) {
+                log.error(`Failed to restart keyhook: ${err}`);
+              }
+            }}
+            onDismiss={() => setShowKeyhookBanner(false)}
+          />
+        )}
+
         <main className="flex-1 overflow-hidden flex flex-col">
           {/* Settings Tabs */}
           {activeNav === 'settings' && (
@@ -2001,11 +2077,30 @@ function App() {
 
       {/* Model download confirmation dialog */}
       {showModelDialog && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl shadow-xl p-6 w-[360px]">
-            <h3 className="text-base font-semibold text-gray-900 mb-2">{t('dialog.modelNotDownloaded')}</h3>
+        <div
+          className="fixed inset-0 bg-black/30 flex items-center justify-center z-50"
+          onClick={() => {
+            setShowModelDialog(false);
+            setPendingModelId(null);
+            setPendingModelName('');
+          }}
+        >
+          <div
+            className="fixed top-0 left-0 right-0 h-9"
+            data-tauri-drag-region
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div
+            className="bg-white rounded-2xl shadow-xl p-6 w-[360px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-gray-900 mb-2">
+              {pendingModelName ? t('dialog.modelNotDownloaded') : t('dialog.noModelSelected')}
+            </h3>
             <p className="text-sm text-gray-600 mb-6">
-              {t('dialog.modelNotDownloadedDesc', { name: pendingModelName })}
+              {pendingModelName
+                ? t('dialog.modelNotDownloadedDesc', { name: pendingModelName })
+                : t('dialog.noModelSelectedDesc')}
             </p>
             <div className="flex gap-3">
               <button
@@ -2014,22 +2109,24 @@ function App() {
                   setPendingModelId(null);
                   setPendingModelName('');
                 }}
-                className="flex-1 px-4 py-2.5 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm font-medium whitespace-nowrap text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
               >
                 {t('dialog.cancel')}
               </button>
               <button
                 onClick={() => {
-                  // Navigate to models page and trigger download
-                  setPendingDownloadModelId(pendingModelId);
+                  // Navigate to models page and trigger download only if a specific model was pending
+                  if (pendingModelId) {
+                    setPendingDownloadModelId(pendingModelId);
+                  }
                   setShowModelDialog(false);
                   setPendingModelId(null);
                   setPendingModelName('');
                   setActiveNav('models');
                 }}
-                className="flex-1 px-4 py-2.5 text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 rounded-lg transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm font-medium whitespace-nowrap text-white bg-gray-900 hover:bg-gray-800 rounded-lg transition-colors"
               >
-                {t('dialog.goToDownload')}
+                {pendingModelName ? t('dialog.goToDownload') : t('dialog.goToSelectModel')}
               </button>
             </div>
           </div>
@@ -2092,49 +2189,6 @@ function App() {
           setShowPermissionRestartDialog(false);
         }}
       />
-
-      {/* Accessibility Permission Banner (macOS only) */}
-      {showAccessibilityBanner && (
-        <AccessibilityBanner
-          mode="accessibility"
-          onAuthorize={async () => {
-            // 打开系统设置让用户授权
-            await requestAccessibilityPermission();
-            // 用户将在系统设置中授权，返回应用后会触发窗口焦点事件
-            // 焦点事件会检查权限状态并显示重启对话框
-          }}
-          onDismiss={() => setShowAccessibilityBanner(false)}
-        />
-      )}
-
-      {/* Keyhook Permission Banner (macOS Input Monitoring) */}
-      {showKeyhookBanner && (
-        <AccessibilityBanner
-          mode="keyhook"
-          onAuthorize={async () => {
-            // 输入监控权限需要先有辅助功能权限
-            const axGranted = await checkAccessibilityPermission();
-            if (!axGranted) {
-              // 辅助功能未授权，显示辅助功能横幅
-              setShowKeyhookBanner(false);
-              setShowAccessibilityBanner(true);
-              return;
-            }
-            // 重置输入监控条目，然后重启键盘监听触发授权引导
-            await resetInputMonitoringPermission();
-            try {
-              const { commands } = await import('@tauri-keyhook');
-              await commands.startListen();
-              log.info('Keyhook restarted after resetting input monitoring');
-              // 用户将在系统设置中授权，返回应用后会触发窗口焦点事件
-              // 焦点事件会检查权限状态并显示重启对话框
-            } catch (err) {
-              log.error(`Failed to restart keyhook: ${err}`);
-            }
-          }}
-          onDismiss={() => setShowKeyhookBanner(false)}
-        />
-      )}
     </div>
   );
 }

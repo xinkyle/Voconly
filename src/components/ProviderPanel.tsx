@@ -44,7 +44,7 @@ interface CloudProviderCardProps {
   onSelect: () => void;
   onConfigure: () => void;
   onEdit: () => void;
-  t: (key: string) => string;
+  t: (key: string, options?: { defaultValue?: string }) => string;
 }
 
 function CloudProviderCard({ provider, isSelected, onSelect, onConfigure, onEdit, t }: CloudProviderCardProps) {
@@ -75,7 +75,7 @@ function CloudProviderCard({ provider, isSelected, onSelect, onConfigure, onEdit
                 {provider.meta.label}
               </h3>
               <p className="text-xs text-gray-500 mt-0.5 truncate">
-                {provider.meta.description}
+                {t(`provider.descriptions.${provider.meta.id}`, { defaultValue: provider.meta.description })}
               </p>
             </div>
           </div>

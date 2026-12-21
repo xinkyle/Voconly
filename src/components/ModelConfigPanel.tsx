@@ -125,7 +125,7 @@ export default function ModelConfigPanel({
           log.warn(`Model not found in list: ${baseId}`);
           showToast({
             type: 'error',
-            title: `未找到模型: ${baseId}`,
+            title: t('modelConfig.modelNotFound', { id: baseId }),
           });
           return;
         }
@@ -134,7 +134,7 @@ export default function ModelConfigPanel({
           log.info(`Model already downloaded: ${baseId}`);
           showToast({
             type: 'info',
-            title: `模型已下载: ${model.preset.name}`,
+            title: t('modelConfig.modelAlreadyDownloaded', { name: model.preset.name }),
           });
           return;
         }
@@ -173,7 +173,7 @@ export default function ModelConfigPanel({
         log.error(`Failed to trigger pending download for model ${pendingDownloadModelId}: ${err}`);
         showToast({
           type: 'error',
-          title: '触发下载失败',
+          title: t('modelConfig.triggerDownloadFailed'),
         });
       } finally {
         // Clear the pending state
@@ -182,7 +182,7 @@ export default function ModelConfigPanel({
     };
 
     triggerPendingDownload();
-  }, [pendingDownloadModelId, loading, asrModels, onDownload, onPendingDownloadHandled, modelQuantPrefs, showToast]);
+  }, [pendingDownloadModelId, loading, asrModels, onDownload, onPendingDownloadHandled, modelQuantPrefs, showToast, t]);
 
   // Handlers
   // Handle ASR model selection
@@ -342,54 +342,52 @@ export default function ModelConfigPanel({
       {/* Section 1: ASR Models - Voice to Text */}
       <section className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-visible">
         <div className="px-5 py-4 bg-gray-50/50 border-b border-gray-100">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-gray-100 text-gray-500">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-gray-100 text-gray-500 flex-shrink-0">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
                 </svg>
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-gray-900">{t('modelConfig.asrTitle')}</h2>
                   {hasDownloadedAsr ? (
-                    <>
-                      <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-gray-700 text-white rounded-full">
-                        <CheckIcon className="w-3 h-3" />
-                        {t('models.ready')}
-                      </span>
-                      {/* Info icon with hover tooltip */}
-                      <div className="relative group">
-                        <Info className="w-4 h-4 text-gray-400 cursor-help" />
-                        <div className="absolute top-full left-0 z-50 pt-1 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200">
-                          <div className="w-72 bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-xs">
-                            <p className="font-medium text-gray-900 mb-2">{t('modelConfig.asrMoreModelsInfo')}</p>
-                            <div className="space-y-1 mb-2">
-                              <button
-                                onClick={() => openUrl('https://modelscope.cn/profile/voconly')}
-                                className="text-blue-600 hover:text-blue-700 hover:underline block"
-                              >
-                                ModelScope (魔搭社区)
-                              </button>
-                              <button
-                                onClick={() => openUrl('https://huggingface.co/voconly-org')}
-                                className="text-blue-600 hover:text-blue-700 hover:underline block"
-                              >
-                                HuggingFace
-                              </button>
-                            </div>
-                            <div className="border-t border-gray-200 pt-2 mt-2">
-                              <p className="text-gray-500">{t('modelConfig.asrDownloadHint')}</p>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </>
+                    <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-gray-700 text-white rounded-full">
+                      <CheckIcon className="w-3 h-3" />
+                      {t('models.ready')}
+                    </span>
                   ) : (
                     <span className="px-2 py-0.5 text-xs font-medium bg-red-50 text-red-600 rounded-full border border-red-200">
-                      必须选择
+                      {t('modelConfig.required')}
                     </span>
                   )}
+                  {/* Info icon with hover tooltip */}
+                  <div className="relative group">
+                    <Info className="w-4 h-4 text-gray-400 cursor-help" />
+                    <div className="absolute top-full left-0 z-50 pt-1 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200">
+                      <div className="w-72 bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-xs">
+                        <p className="font-medium text-gray-900 mb-2">{t('modelConfig.asrMoreModelsInfo')}</p>
+                        <div className="space-y-1 mb-2">
+                          <button
+                            onClick={() => openUrl('https://modelscope.cn/profile/voconly')}
+                            className="text-blue-600 hover:text-blue-700 hover:underline block"
+                          >
+                            {t('modelConfig.modelScope')}
+                          </button>
+                          <button
+                            onClick={() => openUrl('https://huggingface.co/voconly-org')}
+                            className="text-blue-600 hover:text-blue-700 hover:underline block"
+                          >
+                            HuggingFace
+                          </button>
+                        </div>
+                        <div className="border-t border-gray-200 pt-2 mt-2">
+                          <p className="text-gray-500">{t('modelConfig.asrDownloadHint')}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <p className="text-sm text-gray-500 mt-0.5">{t('modelConfig.asrSubtitle')}</p>
               </div>
@@ -397,7 +395,7 @@ export default function ModelConfigPanel({
             {/* Custom model directories button */}
             <button
               onClick={() => setShowCustomDirModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 border border-gray-200 rounded-lg hover:bg-gray-200 hover:text-gray-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 border border-gray-200 rounded-lg hover:bg-gray-200 hover:text-gray-700 transition-colors flex-shrink-0 whitespace-nowrap"
               title={t('modelConfig.customDirManageHint')}
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -409,13 +407,6 @@ export default function ModelConfigPanel({
         </div>
 
         <div className="p-5">
-          {/* Warning for no ASR */}
-          {!hasDownloadedAsr && (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg mb-4">
-              <p className="text-sm text-amber-800">{t('modelConfig.asrRequired')}</p>
-            </div>
-          )}
-
           <AsrModelList
             models={asrModels}
             selectedModelId={globalModelConfig?.asrModel ? getFullModelId(globalModelConfig.asrModel) : ''}

@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import PreviewWindowApp from './components/PreviewWindowApp';
 import { createLogger } from './services/log';
+import './i18n'; // 初始化 i18n
 import './preview-styles.css';
 
 // 创建日志记录器
