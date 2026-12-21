@@ -38,7 +38,7 @@ export default function AboutMenu() {
         {/* Star button */}
         <button
           onClick={openGitHubStar}
-          title="在 GitHub 上给项目点个 Star ⭐"
+          title={t('about.starOnGitHub')}
           className="p-2 text-yellow-500 hover:scale-110 rounded-lg transition-transform duration-200"
         >
           <svg

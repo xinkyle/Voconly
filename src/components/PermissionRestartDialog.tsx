@@ -24,7 +24,7 @@ export default function PermissionRestartDialog({
       log.info('restartApp() completed successfully');
     } catch (error) {
       log.error(`restartApp() failed: ${error}`);
-      alert(`重启失败: ${error}`);
+      alert(t('accessibility.restartFailed', { error }));
     }
   };
 
@@ -39,23 +39,23 @@ export default function PermissionRestartDialog({
           </div>
         </div>
         <h3 className="text-base font-semibold text-gray-900 text-center mb-2">
-          {t('accessibility.permissionGranted', '授权成功')}
+          {t('accessibility.permissionGranted')}
         </h3>
         <div className="text-sm text-gray-600 text-center mb-6">
-          <p>{t('accessibility.restartRequired', '授权成功，请重启应用以生效')}</p>
+          <p>{t('accessibility.restartRequired')}</p>
         </div>
         <div className="flex gap-3">
           <button
             onClick={onClose}
             className="flex-1 px-4 py-2.5 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
           >
-            {t('common.later', '稍后重启')}
+            {t('accessibility.later')}
           </button>
           <button
             onClick={handleRestart}
             className="flex-1 px-4 py-2.5 text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 rounded-lg transition-colors"
           >
-            {t('common.restartNow', '立即重启')}
+            {t('accessibility.restartNow')}
           </button>
         </div>
       </div>

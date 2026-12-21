@@ -57,6 +57,7 @@
       "openDirectory": "打开目录",
       "loadingSystem": "正在加载系统设置...",
       "autostartTip": "提示：开机自启功能需要在系统注册表中添加启动项，关闭后将自动移除。",
+      "autostartTipMac": "提示：开机自启功能会将 Voconly 添加到系统登录项中，关闭后将自动移除。",
       "loadAutostartError": "加载开机自启状态失败",
       "setAutostartError": "设置开机自启失败",
       "openLogDirError": "打开日志目录失败",
@@ -82,6 +83,10 @@
       "editPrompt": "编辑提示词"
     },
     "about": {
+      "intro": "<brand>Voconly</brand> 是一款免费、开源、本地优先的 AI 语音输入助手。",
+      "features": "在任何应用中，你都可以用说话代替打字。Voconly 先在本地将语音转成文字，再由 AI 帮你润色、翻译或整理内容。",
+      "privacy": "使用本地转写时，音频不会离开你的设备。",
+      "license": "MIT 许可证。",
       "subtitle": "本地语音转文字桌面应用，本地优先的 AI 语音输入助手",
       "update": "更新",
       "currentVersion": "当前版本 v{{version}}",
@@ -162,7 +167,6 @@
       "parakeet-unified-en-0.6b-Q5_K_M": "英语专项优化，支持流式推理，最低160ms延迟",
       "whisper-large-v3-turbo-Q5_K_M": "99种语言覆盖，内置翻译功能"
     },
-    "recommended": "推荐",
     "configured": "已配置",
     "setup": "配置",
     "downloadModel": "下载模型",
@@ -186,6 +190,7 @@
     "clickToSelect": "点击选择模型",
     "selectModelFirst": "请先选择并下载语音模型",
     "pressAnyKey": "请按...",
+    "releaseKeysToConfirm": "松开按键确认",
     "autoCancelHint": "按下任意键设置快捷键，5秒后自动取消",
     "enable": "启用",
     "language": "语言",
@@ -247,6 +252,8 @@
     "searchFailed": "搜索失败，请重试",
     "noSearchResults": "没有找到匹配的记录",
     "searchResults": "找到 {{count}} 条记录",
+    "searchResults_one": "找到 {{count}} 条记录",
+    "searchResults_other": "找到 {{count}} 条记录",
     "pageOf": "第 {{page}} 页，共 {{total}} 页",
     "clear": "清空",
     "totalDuration": "录音时长",
@@ -360,9 +367,15 @@
       "transcribing": "正在转录..."
     },
     "progress": {
+      "initializing": "正在初始化...",
       "title": "正在转录...",
       "remaining": "预计剩余时间",
       "cancel": "取消"
+    },
+    "duration": {
+      "seconds": "{{count}}秒",
+      "minutesSeconds": "{{minutes}}分{{seconds}}秒",
+      "minutes": "{{count}}分钟"
     },
     "history": {
       "title": "文件转录历史",
@@ -384,9 +397,14 @@
   },
   "modelConfig": {
     "title": "语音模型配置",
-    "subtitle": "配置语音识别和大模型，选择适合您的方案",
+    "subtitle": "下载并管理本地语音识别模型，选择适合您的方案",
     "asrTitle": "语音转文本模型",
-    "asrSubtitle": "使用前需要先下载一个语音识别模型",
+    "asrSubtitle": "请从下方选择并下载语音模型，悬停 ⓘ 查看更多下载渠道",
+    "required": "必须选择",
+    "modelScope": "ModelScope (魔搭社区)",
+    "modelNotFound": "未找到模型: {{id}}",
+    "modelAlreadyDownloaded": "模型已下载: {{name}}",
+    "triggerDownloadFailed": "触发下载失败",
     "asrRequired": "需要下载语音模型",
     "asrRequiredDesc": "请从下方选择并下载一个语音模型，这是使用语音输入的必要条件",
     "llmTitle": "本地大语言模型",
@@ -423,8 +441,11 @@
   "dialog": {
     "modelNotDownloaded": "模型未下载",
     "modelNotDownloadedDesc": "当前场景使用的模型「{{name}}」尚未下载，是否前往下载？",
+    "noModelSelected": "未选择语音模型",
+    "noModelSelectedDesc": "使用语音输入前，请先选择并下载一个语音识别模型。",
     "cancel": "取消",
-    "goToDownload": "前往下载"
+    "goToDownload": "前往下载",
+    "goToSelectModel": "前往选择"
   },
   "toast": {
     "sceneDisabled": "场景已禁用",
@@ -456,7 +477,9 @@
     "deleting": "删除中...",
     "edit": "编辑",
     "add": "添加",
-    "close": "关闭"
+    "close": "关闭",
+    "selectPlaceholder": "请选择",
+    "unknown": "未知"
   },
   "provider": {
     "configure": "配置 {{name}}",
@@ -479,10 +502,11 @@
     "foundModels": "找到 {{count}} 个可用模型",
     "enableProvider": "启用此 Provider",
     "deleteConfig": "删除配置",
+    "editConfig": "编辑配置",
     "confirmDelete": "确定要删除 {{name}} 的配置吗？",
-    "openaiKeyFormat": "OpenAI API keys must start with \"sk-\"",
-    "deepseekKeyFormat": "DeepSeek API keys must start with \"sk-\"",
-    "geminiKeyFormat": "Gemini API keys should follow the format: AIza...",
+    "openaiKeyFormat": "OpenAI API Key 必须以 \"sk-\" 开头",
+    "deepseekKeyFormat": "DeepSeek API Key 必须以 \"sk-\" 开头",
+    "geminiKeyFormat": "Gemini API Key 格式应为 AIza...",
     "selectProvider": "选择 Provider",
     "configuredClickSelect": "已配置 (点击选择)",
     "otherClickConfig": "其他 (点击配置)",
@@ -631,6 +655,8 @@
     "shortcutPlaceholder": "点击输入快捷键",
     "shortcutRequired": "请输入快捷键",
     "shortcutConflict": "快捷键 \"{{shortcut}}\" 已被 \"{{name}}\" 占用",
+    "shortcutConflictLocal": "该快捷键已被其他场景占用",
+    "shortcutAlreadyInUse": "快捷键 \"{{shortcut}}\" 已被使用",
     "shortcutConflictTip": "提示：可以修改快捷键或编辑已存在的场景以解决冲突",
     "shortcutSupport": "支持：数字(0-9)、字母(A-Z)、F1-F12、方向键、修饰键(Ctrl/Alt/Shift/Win)。支持组合键，如 Ctrl+Shift+A、右Alt+/",
     "pressKey": "请按下快捷键...",
@@ -674,6 +700,7 @@
     "cannotChangeWhileRecording": "录音时无法修改快捷键",
     "clickToSwitchModel": "点击切换模型",
     "pressKey": "请按键",
+    "notSet": "未设置",
     "llmConfig": "LLM 配置",
     "deleteScene": "删除场景",
     "delete": "删除",
@@ -725,7 +752,7 @@
     "autoFollowSystemDesc": "使用系统设置的默认输入设备",
     "unknownDevice": "未知设备",
     "selected": "已选择",
-    "tip": "提示：选择\"自动\"将使用 Windows 设置中的默认麦克风",
+    "tip": "提示：选择「自动」将使用系统设置中的默认麦克风",
     "deviceRemoved": "设备已移除",
     "deviceRemovedDesc": "选择的麦克风已断开，已切换为跟随系统"
   },
@@ -765,6 +792,7 @@
     "waitingForTranscribe": "等待转录..."
   },
   "update": {
+    "checking": "正在检查更新...",
     "newVersionAvailable": "发现新版本",
     "newVersionBadge": "新版本",
     "versionCompare": "当前版本 {{current}}，最新版本 {{new}}",
@@ -789,7 +817,8 @@
     "skip": "暂不授权",
     "deniedHint": "您之前拒绝了麦克风权限，请在系统设置中重新授权",
     "error": "请求权限失败，请稍后重试",
-    "openSettings": "打开系统设置"
+    "openSettings": "打开系统设置",
+    "openSettingsFailed": "无法打开系统设置，请手动前往：系统设置 > 隐私与安全性 > 麦克风"
   },
   "accessibility": {
     "modalTitle": "需要辅助功能权限",
@@ -807,7 +836,8 @@
     "permissionGranted": "授权成功",
     "restartRequired": "需要重启应用才能生效",
     "restartNow": "立即重启",
-    "later": "稍后重启"
+    "later": "稍后重启",
+    "restartFailed": "重启失败: {{error}}"
   },
   "download": {
     "errorTitle": "模型下载失败",
@@ -829,7 +859,34 @@
     "github": "github.com/xinkyle/Voconly",
     "acknowledgments": "致谢",
     "licenseLabel": "开源协议",
-    "license": "MIT License"
+    "license": "MIT License",
+    "starOnGitHub": "在 GitHub 上给项目点个 Star ⭐",
+    "copyEmail": "复制邮箱"
+  },
+  "tutorial": {
+    "skip": "跳过",
+    "next": "下一步",
+    "prev": "上一步",
+    "done": "完成",
+    "steps": {
+      "asr": {
+        "title": "语音识别模型",
+        "description": "点击这里选择用于语音转文本的 AI 模型。绿点表示模型已加载就绪，可直接使用"
+      },
+      "llm": {
+        "title": "AI 服务配置",
+        "description": "点击这里配置大语言模型服务，可以对语音识别结果进行润色、翻译、总结等智能处理"
+      },
+      "scenes": {
+        "title": "场景快捷键",
+        "description": "每个场景对应一个快捷键。按下快捷键即可开始录音，再次按下结束录音并输出文字"
+      }
+    }
+  },
+  "recorder": {
+    "startFailed": "启动录音失败",
+    "micPermissionDenied": "无法获取麦克风权限，请检查系统设置",
+    "emptyAudio": "录音数据为空"
   },
   "languages": {
     "auto": "自动检测",

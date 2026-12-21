@@ -154,12 +154,17 @@ const CloseIcon = () => (
 );
 
 // Group records by date
-function groupByDate(records: HistoryRecord[], t: (key: string) => string): Record<string, HistoryRecord[]> {
+function groupByDate(
+  records: HistoryRecord[],
+  t: (key: string) => string,
+  language: string
+): Record<string, HistoryRecord[]> {
   const groups: Record<string, HistoryRecord[]> = {};
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
+  const dateFormatter = new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric' });
 
   records.forEach((record) => {
     const date = new Date(record.timestamp);
@@ -171,7 +176,7 @@ function groupByDate(records: HistoryRecord[], t: (key: string) => string): Reco
     } else if (date.getTime() === yesterday.getTime()) {
       dateKey = t('memory.yesterday');
     } else {
-      dateKey = `${date.getMonth() + 1}月${date.getDate()}日`;
+      dateKey = dateFormatter.format(date);
     }
 
     if (!groups[dateKey]) {
@@ -197,7 +202,7 @@ function formatTime(timestamp: number): string {
 }
 
 export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<HistoryRecord | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -290,7 +295,10 @@ export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelP
   }, [query, searchResult, records, currentPage]);
 
   // Group paginated records by date
-  const groupedRecords = useMemo(() => groupByDate(paginatedRecords, t), [paginatedRecords, t]);
+  const groupedRecords = useMemo(
+    () => groupByDate(paginatedRecords, t, i18n.language),
+    [paginatedRecords, t, i18n.language]
+  );
 
   // Keep the current history page valid after a deletion.
   useEffect(() => {
@@ -437,7 +445,7 @@ export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelP
 
                         {/* Content */}
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm text-gray-600 leading-relaxed line-clamp-3">
+                          <p className="text-sm text-gray-600 leading-relaxed line-clamp-3 select-text">
                             {record.content}
                           </p>
 
@@ -647,7 +655,7 @@ export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelP
                       {t('memory.copy')}
                     </button>
                   </div>
-                  <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed whitespace-pre-wrap">
+                  <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed whitespace-pre-wrap select-text">
                     {compareRecord.rawContent}
                   </div>
                 </div>
@@ -664,7 +672,7 @@ export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelP
                       {t('memory.copy')}
                     </button>
                   </div>
-                  <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed whitespace-pre-wrap">
+                  <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed whitespace-pre-wrap select-text">
                     {compareRecord.content}
                   </div>
                 </div>
@@ -673,7 +681,7 @@ export default function MemoryPanel({ records, onClear, onDelete }: MemoryPanelP
               {/* Diff Highlight Section */}
               <div className="mt-6 pt-6 border-t border-gray-200">
                 <h4 className="text-sm font-semibold text-gray-700 mb-3">{t('memory.diffHighlight')}</h4>
-                <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed">
+                <div className="bg-gray-50 rounded-lg p-4 text-sm leading-relaxed select-text">
                   {(() => {
                     const diff = diffText(compareRecord.rawContent, compareRecord.content);
                     return diff.map((item, idx) => {

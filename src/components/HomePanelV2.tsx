@@ -463,7 +463,7 @@ export default function HomePanelV2({
         log.info(`[HomePanel] 当前模型 ${modelId} 加载失败，显示灰点`);
         setAsrLoading(false);
         setAsrModelLoaded(false);
-        setAsrLoadError(event.payload.error || '加载失败'); // 存储错误信息
+        setAsrLoadError(event.payload.error || t('toast.modelLoadFailed')); // 存储错误信息
       }
     });
 
@@ -471,7 +471,7 @@ export default function HomePanelV2({
       mounted = false;
       unlisten.then(fn => fn());
     };
-  }, [globalModelConfig?.asrModel]);
+  }, [globalModelConfig?.asrModel, t]);
 
   // 更新 refs
   useEffect(() => {
@@ -1129,7 +1129,9 @@ export default function HomePanelV2({
                               )}
                             </span>
                             {pressedModifiers.length > 0 && (
-                              <span className="text-xs opacity-70 mt-0.5">松开全部按键确认</span>
+                              <span className="text-[10px] leading-tight text-center px-1 opacity-70 mt-0.5">
+                                {t('home.releaseKeysToConfirm')}
+                              </span>
                             )}
                           </div>
                         ) : isThreeKey ? (
@@ -1158,8 +1160,10 @@ export default function HomePanelV2({
                           // 单修饰键：上方前缀（小字），下方键名（大字）
                           <div className="flex flex-col items-center leading-tight">
                             <span className="text-sm font-medium opacity-70">{topKey}</span>
-                            <span className="text-xl font-bold">{bottomKey}</span>
+                            <span className={`${bottomKey.length >= 6 ? 'text-lg' : 'text-xl'} font-bold`}>{bottomKey}</span>
                           </div>
+                        ) : !topKey ? (
+                          <span className="text-xs font-sans font-medium opacity-60">{t('sceneList.notSet')}</span>
                         ) : (
                           // 普通单键：直接显示
                           <span className="text-xl font-bold">{topKey}</span>

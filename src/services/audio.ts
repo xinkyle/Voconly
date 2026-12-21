@@ -1,5 +1,6 @@
 import type { MicrophoneDevice } from '../types';
 import { invoke } from '@tauri-apps/api/core';
+import i18n from '../i18n';
 import { createLogger } from './log';
 
 // 创建日志记录器
@@ -84,7 +85,7 @@ export async function getMicrophones(): Promise<MicrophoneDevice[]> {
       })
       .map(device => ({
         deviceId: device.deviceId,
-        label: device.label || `麦克风 ${device.deviceId.slice(0, 8)}`,
+        label: device.label || `${i18n.t('microphone.unknownDevice')} ${device.deviceId.slice(0, 8)}`,
         kind: device.kind,
       }));
   } catch (error) {

@@ -633,7 +633,11 @@ impl Default for AppConfig {
                 Scene {
                     id: "1".to_string(),
                     name: "轻度润色".to_string(),
-                    shortcut: "RightAlt".to_string(),
+                    shortcut: if cfg!(target_os = "macos") {
+                        "RightOption".to_string()
+                    } else {
+                        "RightAlt".to_string()
+                    },
                     model: ModelRef::new(String::new()), // 空 model_id，提示用户先下载模型
                     model_id: None,
                     enabled: true,
@@ -645,7 +649,11 @@ impl Default for AppConfig {
                 Scene {
                     id: "2".to_string(),
                     name: "专业润色".to_string(),
-                    shortcut: "RightCtrl".to_string(),
+                    shortcut: if cfg!(target_os = "macos") {
+                        "RightCmd".to_string()
+                    } else {
+                        "RightCtrl".to_string()
+                    },
                     model: ModelRef::new(String::new()), // 空 model_id，提示用户先下载模型
                     model_id: None,
                     enabled: true,
@@ -811,8 +819,16 @@ pub fn load_config() -> Result<LoadConfigResult, String> {
     // 数据迁移：添加新场景（optimizePrompt）
     let migrated_scenes = migrate_add_optimize_prompt_scene(&mut config);
 
+    // 数据迁移：macOS 下修正旧版 Windows 默认快捷键（RightAlt/RightCtrl）
+    let migrated_macos_shortcuts = migrate_macos_default_shortcuts(&mut config);
+
     // 如果发生了迁移，保存配置文件
-    if migrated_model_refs || migrated_prompt_types || migrated_llm_config || migrated_scenes {
+    if migrated_model_refs
+        || migrated_prompt_types
+        || migrated_llm_config
+        || migrated_scenes
+        || migrated_macos_shortcuts
+    {
         log::info!("[Config] Migration occurred, saving updated config");
         let config_content = serde_json::to_string_pretty(&config)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
@@ -842,6 +858,41 @@ pub fn load_config() -> Result<LoadConfigResult, String> {
         config,
         version_matches,
     })
+}
+
+/// macOS 下迁移旧版 Windows 默认快捷键：
+/// - RightAlt / LeftAlt -> RightOption / LeftOption（macOS keyhook 仅发送 Option 键名）
+/// - 默认场景 2 的 RightCtrl -> RightCmd（MacBook 键盘无右 Control 键）
+fn migrate_macos_default_shortcuts(config: &mut AppConfig) -> bool {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = config;
+        false
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut migrated = false;
+        for scene in &mut config.scenes {
+            let new_shortcut = match scene.shortcut.as_str() {
+                "RightAlt" => Some("RightOption"),
+                "LeftAlt" => Some("LeftOption"),
+                "RightCtrl" if scene.id == "2" => Some("RightCmd"),
+                _ => None,
+            };
+            if let Some(target) = new_shortcut {
+                log::info!(
+                    "[Config] Migrated macOS shortcut for scene '{}': {} -> {}",
+                    scene.id,
+                    scene.shortcut,
+                    target
+                );
+                scene.shortcut = target.to_string();
+                migrated = true;
+            }
+        }
+        migrated
+    }
 }
 
 /// 迁移场景的模型引用数据

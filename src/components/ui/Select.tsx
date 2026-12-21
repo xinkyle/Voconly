@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 /**
  * A custom select component with rounded corners for both trigger and dropdown options.
@@ -12,6 +13,7 @@ export default function Select({ value, options, disabled, placeholder, size = '
   size?: 'default' | 'small';
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -43,7 +45,7 @@ export default function Select({ value, options, disabled, placeholder, size = '
         onClick={() => setOpen(!open)} onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
         }}>
-        <span className={selected ? '' : 'text-gray-400'}>{selected?.name || placeholder || '请选择'}</span>
+        <span className={selected ? '' : 'text-gray-400'}>{selected?.name || placeholder || t('common.selectPlaceholder')}</span>
         {size !== 'small' && <span aria-hidden="true" className="text-gray-400 text-[10px]">{expanded ? '▲' : '▼'}</span>}
         {size === 'small' && <span aria-hidden="true" className="text-gray-400 text-[10px] ml-1">{expanded ? '▲' : '▼'}</span>}
       </button>

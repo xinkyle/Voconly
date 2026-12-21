@@ -30,7 +30,7 @@ export default function MemoryErrorDialog({
           </div>
         </div>
         <h3 className="text-base font-semibold text-gray-900 text-center mb-2">
-          {t('memory.insufficientTitle', '内存空间不足')}
+          {t('memory.insufficientTitle')}
         </h3>
         <div className="text-sm text-gray-600 text-center mb-6 space-y-1">
           <p>
@@ -40,14 +40,14 @@ export default function MemoryErrorDialog({
             {t('memory.systemAvailable', { memory: availableMemory })}
           </p>
           <p className="text-amber-600 text-xs mt-2">
-            {t('memory.releaseMemoryHint', '请关闭其他应用释放内存后重试')}
+            {t('memory.releaseMemoryHint')}
           </p>
         </div>
         <button
           onClick={onClose}
           className="w-full px-4 py-2.5 text-sm font-medium text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors"
         >
-          {t('common.ok', '知道了')}
+          {t('common.ok')}
         </button>
       </div>
     </div>

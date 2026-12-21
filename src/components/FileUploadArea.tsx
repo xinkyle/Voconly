@@ -129,11 +129,13 @@ export default function FileUploadArea({
   const formatDuration = (seconds: number): string => {
     const rounded = Math.round(seconds);
     if (rounded < 60) {
-      return `${rounded}秒`;
+      return t('file.duration.seconds', { count: rounded });
     }
     const minutes = Math.floor(rounded / 60);
     const secs = rounded % 60;
-    return secs > 0 ? `${minutes}分${secs}秒` : `${minutes}分钟`;
+    return secs > 0
+      ? t('file.duration.minutesSeconds', { minutes, seconds: secs })
+      : t('file.duration.minutes', { count: minutes });
   };
 
   return (

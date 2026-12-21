@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { driver, type Driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
 
@@ -100,47 +101,44 @@ const customStyles = `
   .driver-popover-close-btn svg {
     display: none;
   }
-  /* 用伪元素显示"跳过"文字 */
-  .driver-popover-close-btn::after {
-    content: "跳过";
-  }
   .driver-popover-footer {
     padding-top: 12px;
     border-top: 1px solid #f3f4f6;
   }
 `;
 
-const TUTORIAL_STEPS = [
-  {
-    element: '#asr-model-button',
-    popover: {
-      title: '语音识别模型',
-      description: '点击这里选择用于语音转文本的 AI 模型。绿点表示模型已加载就绪，可直接使用',
-      side: 'bottom' as const,
-    },
-  },
-  {
-    element: '#llm-config-button',
-    popover: {
-      title: 'AI 服务配置',
-      description: '点击这里配置大语言模型服务，可以对语音识别结果进行润色、翻译、总结等智能处理',
-      side: 'bottom' as const,
-    },
-  },
-  {
-    element: '#scene-cards-area',
-    popover: {
-      title: '场景快捷键',
-      description: '每个场景对应一个快捷键。按下快捷键即可开始录音，再次按下结束录音并输出文字',
-      side: 'top' as const,
-    },
-  },
-];
-
 export function Tutorial({ onComplete }: TutorialProps) {
+  const { t } = useTranslation();
   const driverRef = useRef<Driver | null>(null);
 
   useEffect(() => {
+    const tutorialSteps = [
+      {
+        element: '#asr-model-button',
+        popover: {
+          title: t('tutorial.steps.asr.title'),
+          description: t('tutorial.steps.asr.description'),
+          side: 'bottom' as const,
+        },
+      },
+      {
+        element: '#llm-config-button',
+        popover: {
+          title: t('tutorial.steps.llm.title'),
+          description: t('tutorial.steps.llm.description'),
+          side: 'bottom' as const,
+        },
+      },
+      {
+        element: '#scene-cards-area',
+        popover: {
+          title: t('tutorial.steps.scenes.title'),
+          description: t('tutorial.steps.scenes.description'),
+          side: 'top' as const,
+        },
+      },
+    ];
+
     // Inject custom styles
     const styleElement = document.createElement('style');
     styleElement.textContent = customStyles;
@@ -151,12 +149,15 @@ export function Tutorial({ onComplete }: TutorialProps) {
       showProgress: true,
       allowClose: false,
       showButtons: ['next', 'previous'],
+      nextBtnText: t('tutorial.next'),
+      prevBtnText: t('tutorial.prev'),
+      doneBtnText: t('tutorial.done'),
       overlayColor: 'rgba(0, 0, 0, 0.5)',
-      steps: TUTORIAL_STEPS,
+      steps: tutorialSteps,
       onPopoverRender: (popover) => {
         // 创建跳过按钮
         const skipBtn = document.createElement('button');
-        skipBtn.textContent = '跳过';
+        skipBtn.textContent = t('tutorial.skip');
         skipBtn.style.cssText = `
           position: absolute;
           top: 12px;
@@ -206,7 +207,7 @@ export function Tutorial({ onComplete }: TutorialProps) {
       }
       document.head.removeChild(styleElement);
     };
-  }, [onComplete]);
+  }, [onComplete, t]);
 
   return null;
 }

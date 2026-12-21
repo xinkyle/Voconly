@@ -15,7 +15,7 @@ export default function AccessibilityBanner({ mode, onAuthorize, onDismiss }: Ac
   const { t } = useTranslation();
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-[100] flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5">
+    <div className="mx-4 shrink-0 rounded-lg flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-4 py-2.5">
       <p className="text-sm text-amber-800">
         {mode === 'accessibility'
           ? t('accessibility.bannerText')

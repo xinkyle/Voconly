@@ -566,11 +566,13 @@ export default function SceneList({
                   {/* Shortcut - Click to capture or show listening state */}
                   <button
                     onClick={() => !isListening && !isShortcutDisabled && handleShortcutClick(scene)}
-                    className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-mono transition-all duration-200 min-w-[72px] justify-center ${
+                    className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-mono transition-all duration-200 min-w-[72px] min-h-[44px] justify-center ${
                       isListening
                         ? 'bg-amber-100 text-amber-700 animate-pulse'
                         : isShortcutDisabled
                         ? 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                        : !scene.shortcut
+                        ? 'border border-dashed border-gray-300 bg-gray-50 text-gray-400 hover:border-gray-400 hover:text-gray-600 font-sans'
                         : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                     }`}
                     title={isListening ? t('home.pressAnyKey') : isShortcutDisabled ? t('sceneList.cannotChangeWhileRecording') : t('sceneList.clickToChangeShortcut')}
@@ -584,6 +586,8 @@ export default function SceneList({
                           {pressedModifiers.length > 0 ? formatPressedModifiers() : t('sceneList.pressKey')}
                         </span>
                       </>
+                    ) : !scene.shortcut ? (
+                      <span className="text-xs">{t('sceneList.notSet')}</span>
                     ) : prefix ? (
                       // 有前缀（左/右修饰键）：前缀小字，主键名大字
                       <div className="flex flex-col items-center leading-tight">

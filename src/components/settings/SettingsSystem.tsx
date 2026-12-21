@@ -485,7 +485,7 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
           </div>
           <div className="ml-3">
             <p className="text-sm text-gray-700">
-              {t('settings.system.autostartTip')}
+              {t(/Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? 'settings.system.autostartTipMac' : 'settings.system.autostartTip')}
             </p>
           </div>
         </div>

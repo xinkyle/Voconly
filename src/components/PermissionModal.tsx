@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { requestMicrophonePermission, checkMicrophonePermission } from '../services/audio';
+import { openMicrophoneSettings } from '../services/permissions';
 import { createLogger } from '../services/log';
 
 const log = createLogger('PermissionModal');
@@ -20,15 +20,29 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
   const [error, setError] = useState<string | null>(null);
   const [isDenied, setIsDenied] = useState(initialDenied);
 
-  // 当 modal 打开且 initialDenied 为 false 时，检查权限状态
+  // 打开弹窗时同步初始状态并清空旧错误提示
   useEffect(() => {
-    if (isOpen && !initialDenied) {
+    if (!isOpen) return;
+    setError(null);
+    setIsDenied(initialDenied);
+
+    if (!initialDenied) {
       checkMicrophonePermission().then(state => {
         log.info(`Permission state: ${state}`);
         setIsDenied(state === 'denied');
       });
     }
   }, [isOpen, initialDenied]);
+
+  // 支持按 Escape 关闭
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -43,9 +57,8 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
         onGranted();
         onClose();
       } else {
-        // Permission still denied
+        // Permission still denied - 切换到引导去系统设置的状态
         setIsDenied(true);
-        setError(t('permission.deniedHint'));
       }
     } catch (err) {
       log.error(`Permission request failed: ${err}`);
@@ -56,24 +69,33 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
   };
 
   const handleOpenSystemSettings = async () => {
+    setError(null);
     try {
-      // macOS: Open System Preferences > Security & Privacy > Privacy > Microphone
-      // Note: This URL scheme may not work in all macOS versions
       log.info('Attempting to open system settings for microphone permission');
-      await openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+      await openMicrophoneSettings();
       log.info('Successfully opened system settings');
-      // Close the modal after opening settings
       onClose();
     } catch (err) {
       log.error(`Failed to open system settings: ${err}`);
-      // Show a more helpful error message
-      setError('无法打开系统设置，请手动打开：系统设置 > 隐私与安全性 > 麦克风');
+      setError(t('permission.openSettingsFailed'));
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4 shadow-xl">
+    <div
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      onClick={onClose}
+    >
+      {/* 保留顶部窗口拖动区，弹窗打开时仍可拖动窗口 */}
+      <div
+        className="fixed top-0 left-0 right-0 h-9"
+        data-tauri-drag-region
+        onClick={(e) => e.stopPropagation()}
+      />
+      <div
+        className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Icon */}
         <div className="flex justify-center mb-4">
           <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center">
@@ -89,14 +111,14 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
         </h3>
 
         {/* Description */}
-        <p className="text-sm text-gray-500 text-center mb-4">
-          {t('permission.description')}
+        <p className="text-sm text-gray-500 text-center mb-5 leading-relaxed">
+          {isDenied ? t('permission.deniedHint') : t('permission.description')}
         </p>
 
         {/* Error message */}
         {error && (
           <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
-            <p className="text-sm text-red-600 text-center">{error}</p>
+            <p className="text-xs text-red-600 text-center leading-relaxed">{error}</p>
           </div>
         )}
 
@@ -106,13 +128,13 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
           <div className="flex gap-3">
             <button
               onClick={onClose}
-              className="flex-1 px-4 py-2.5 bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
+              className="flex-1 px-4 py-2.5 text-sm whitespace-nowrap bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
             >
               {t('permission.skip')}
             </button>
             <button
               onClick={handleOpenSystemSettings}
-              className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
+              className="flex-1 px-4 py-2.5 text-sm whitespace-nowrap bg-gray-900 text-white rounded-lg font-medium hover:bg-gray-800 transition-colors"
             >
               {t('permission.openSettings')}
             </button>
@@ -122,14 +144,14 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
           <div className="flex gap-3">
             <button
               onClick={onClose}
-              className="flex-1 px-4 py-2.5 bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
+              className="flex-1 px-4 py-2.5 text-sm whitespace-nowrap bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
             >
               {t('permission.skip')}
             </button>
             <button
               onClick={handleRequestPermission}
               disabled={requesting}
-              className="flex-1 px-4 py-2.5 bg-gray-900 text-white rounded-lg font-medium hover:bg-gray-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="flex-1 px-4 py-2.5 text-sm whitespace-nowrap bg-gray-900 text-white rounded-lg font-medium hover:bg-gray-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {requesting ? (
                 <>
