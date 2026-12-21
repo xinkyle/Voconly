@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.34] - 2026-12-21
+
+### 问题修复
+1. **修复重复点击语音模型卡片导致下载文件损坏的问题**（#25）。重复点击会保留当前下载进度，避免多个任务写入同一个临时文件。取消后可以重新下载，服务器提供文件长度时会在保存前进行核对。
+
+---
+
+### Bug Fixes
+1. **Fixed model downloads being corrupted when a voice model card is clicked repeatedly** (#25). Repeated clicks preserve the current progress and prevent multiple tasks from writing to the same temporary file. Downloads can be restarted after cancellation, and completed files are checked against the expected response length when available.
+
+===
+
 ## [0.5.33] - 2026-12-13
 
 ### 改进优化
