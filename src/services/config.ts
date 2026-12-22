@@ -107,6 +107,8 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 文字注入方式：'unicode' 不碰剪贴板（默认）；'clipboard' 复制再粘贴
+  textInputMethod?: string;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -274,6 +276,8 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    // 文字注入方式
+    textInputMethod: rust.textInputMethod === 'clipboard' ? 'clipboard' : 'unicode',
   };
 }
 
@@ -324,6 +328,8 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    // 文字注入方式
+    textInputMethod: config.textInputMethod ?? 'unicode',
   };
 }
 

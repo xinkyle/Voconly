@@ -72,7 +72,11 @@
       "outputScript": "中文输出形式",
       "outputScriptDesc": "转录结果默认输出为简体中文，如需繁体中文可在此切换",
       "outputScriptZhCN": "简体中文",
-      "outputScriptZhTW": "繁体中文"
+      "outputScriptZhTW": "繁体中文",
+      "textInputMethod": "文字输入方式",
+      "textInputMethodDesc": "推荐「键盘逐字输入」：不占用剪贴板，你复制的资料保持原样；兼容模式会覆盖剪贴板并尽力恢复原文本",
+      "textInputMethodUnicode": "键盘逐字输入（推荐）",
+      "textInputMethodClipboard": "剪贴板粘贴（兼容）"
     },
     "prompt": {
       "title": "场景提示词管理",

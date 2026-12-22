@@ -526,9 +526,16 @@ fn check_signature_changed() -> bool {
 #[cfg(windows)]
 #[tauri::command]
 async fn simulate_input(app: AppHandle, text: String) -> Result<text_input::InputOutcome, String> {
-    use text_input::{InputOutcome, InputStatus, windows::InputTarget};
+    use text_input::{InputMethod, InputOutcome, InputStatus, windows::InputTarget};
     let start = Instant::now();
     info!("[simulate_input] START chars={}", text.chars().count());
+    let input_method = match config::load_config() {
+        Ok(result) => text_input::InputMethod::parse(&result.config.text_input_method),
+        Err(error) => {
+            warn!("[simulate_input] failed to read config, using default: {error}");
+            InputMethod::Unicode
+        }
+    };
     let target = match InputTarget::capture() {
         Ok(target) => target,
         Err(reason) => {
@@ -539,7 +546,12 @@ async fn simulate_input(app: AppHandle, text: String) -> Result<text_input::Inpu
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _guard = state.clipboard_lock.lock().map_err(|error| error.to_string())?;
-        let outcome = text_input::windows::insert_text(&text, target, is_terminal_window());
+        let outcome = text_input::windows::insert_text_with_method(
+            &text,
+            target,
+            is_terminal_window(),
+            input_method,
+        );
         info!("[simulate_input] END status={:?} method={} reason={:?} clipboard_available={} elapsed_ms={}",
             outcome.status, outcome.method, outcome.reason, outcome.clipboard_available, start.elapsed().as_millis());
         Ok(outcome)
