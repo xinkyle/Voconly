@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { open } from '@tauri-apps/plugin-dialog';
 import { enableAutostart, disableAutostart } from '../../services/autostart';
 import { getMicrophones, requestMicrophonePermission } from '../../services/audio';
 import { invoke } from '../../utils/tauri';
 import { createLogger } from '../../services/log';
 import type { AppConfig, MicrophoneDevice, PreviewHeight } from '../../types';
 import Select from '../ui/Select';
+import ConfirmModal from '../ui/ConfirmModal';
+import { useToast } from '../ui/Toast';
 
 type OutputScript = 'zh-CN' | 'zh-TW';
 
@@ -19,6 +22,7 @@ interface SettingsSystemProps {
 
 export default function SettingsSystem({ config, onSave }: SettingsSystemProps) {
   const { t, i18n } = useTranslation();
+  const { showToast } = useToast();
   const [autostartEnabled, setAutostartEnabled] = useState<boolean>(config.autoStart ?? true);
   const [minimizeToTray, setMinimizeToTray] = useState<boolean>(config.minimizeToTrayOnStartup ?? true);
   const [checkUpdates, setCheckUpdates] = useState<boolean>(config.checkUpdates ?? false);
@@ -38,6 +42,13 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
   const [logDir, setLogDir] = useState<string>('');
   const [modelsDir, setModelsDir] = useState<string>('');
 
+  // User data directory state
+  const [userDataDir, setUserDataDir] = useState<string>('');
+  const [changingDir, setChangingDir] = useState(false);
+  // 用户选中的父目录（确认弹窗打开时非空）
+  const [pendingParentDir, setPendingParentDir] = useState<string | null>(null);
+  const [pendingModelsParentDir, setPendingModelsParentDir] = useState<string | null>(null);
+
   // Sync state when config changes
   useEffect(() => {
     setAutostartEnabled(config.autoStart ?? true);
@@ -55,6 +66,7 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     loadMicrophones();
     loadLogDir();
     loadModelsDir();
+    loadUserDataDir();
   }, []);
 
   const loadMicrophones = async () => {
@@ -105,6 +117,135 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
     } catch (err) {
       log.error(`Failed to open models directory: ${err}`);
       setError(t('settings.system.openLogDirError'));
+    }
+  };
+
+  const loadUserDataDir = async () => {
+    try {
+      const dir = await invoke<string>('get_user_data_dir_path');
+      setUserDataDir(dir);
+    } catch (err) {
+      log.error(`Failed to get user data directory: ${err}`);
+    }
+  };
+
+  // 打开用户数据目录
+  const handleOpenUserDataDir = async () => {
+    try {
+      await invoke('open_user_data_dir');
+    } catch (err) {
+      log.error(`Failed to open user data directory: ${err}`);
+      setError(t('settings.system.openLogDirError'));
+    }
+  };
+
+  // 预览实际目录：用户选的父目录 + 子目录（后端逻辑保持一致）
+  const buildSubdirPreview = (parent: string, leaf: string) => {
+    const sep = parent.includes('\\') ? '\\' : '/';
+    const base = parent.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
+    if (base === leaf || (leaf === 'user-data' && base === 'user data')) return parent;
+    return `${parent.replace(/[\\/]+$/, '')}${sep}${leaf}`;
+  };
+  const buildDataDirPreview = (parent: string) => buildSubdirPreview(parent, 'user-data');
+
+  // 第一步：选目录，只打开确认弹窗，不做任何更改
+  const handleChangeUserDataDir = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: t('settings.system.changeUserDataDirTitle'),
+        defaultPath: userDataDir || undefined,
+      });
+      if (!selected || typeof selected !== 'string') return;
+      setPendingParentDir(selected);
+    } catch (err) {
+      log.error(`Failed to pick user data directory: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('settings.system.changeUserDataDirFailed'),
+        description: String(err),
+      });
+    }
+  };
+
+  // 第二步：用户确认后执行；restartNow=false 表示下次启动生效
+  const applyUserDataDirChange = async (restartNow: boolean) => {
+    const parent = pendingParentDir;
+    if (!parent) return;
+    setPendingParentDir(null);
+    setChangingDir(true);
+    try {
+      await invoke('set_user_data_dir', { path: parent, restartNow });
+      if (!restartNow) {
+        showToast({
+          type: 'success',
+          title: t('settings.system.changeUserDataDirDeferred'),
+          description: t('settings.system.changeUserDataDirDeferredDesc', {
+            path: buildDataDirPreview(parent),
+          }),
+        });
+      }
+      // restartNow=true 时后端会重启应用，不会走到这里
+    } catch (err) {
+      log.error(`Failed to change user data directory: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('settings.system.changeUserDataDirFailed'),
+        description: String(err),
+      });
+    } finally {
+      setChangingDir(false);
+    }
+  };
+
+  // 模型目录：第一步选父目录
+  const handleChangeModelsDir = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: t('settings.system.changeModelsDirTitle'),
+        defaultPath: modelsDir || undefined,
+      });
+      if (!selected || typeof selected !== 'string') return;
+      setPendingModelsParentDir(selected);
+    } catch (err) {
+      log.error(`Failed to pick models directory: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('settings.system.changeModelsDirFailed'),
+        description: String(err),
+      });
+    }
+  };
+
+  // 模型目录：第二步确认后执行
+  const applyModelsDirChange = async (restartNow: boolean) => {
+    const parent = pendingModelsParentDir;
+    if (!parent) return;
+    setPendingModelsParentDir(null);
+    setChangingDir(true);
+    try {
+      await invoke('set_models_dir', { path: parent, restartNow });
+      if (!restartNow) {
+        showToast({
+          type: 'success',
+          title: t('settings.system.changeModelsDirDeferred'),
+          description: t('settings.system.changeModelsDirDeferredDesc', {
+            path: buildSubdirPreview(parent, 'models'),
+          }),
+        });
+      }
+    } catch (err) {
+      log.error(`Failed to change models directory: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('settings.system.changeModelsDirFailed'),
+        description: String(err),
+      });
+    } finally {
+      setChangingDir(false);
     }
   };
 
@@ -452,6 +593,37 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
           </button>
         </div>
 
+        {/* User data directory */}
+        <div className="flex items-center justify-between p-3 rounded-xl border border-gray-100 bg-white hover:bg-gray-50 transition-all duration-200">
+          <div className="flex items-center min-w-0 flex-1">
+            <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3 flex-shrink-0">
+              <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <p className="font-semibold text-sm text-gray-900">{t('settings.system.userDataDirectory')}</p>
+              <p className="text-xs text-gray-500 truncate" title={userDataDir}>{userDataDir || t('common.loading')}</p>
+              <p className="text-xs text-gray-400 mt-0.5">{t('settings.system.userDataDirectoryDesc')}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+            <button
+              onClick={handleChangeUserDataDir}
+              disabled={changingDir}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border-0 rounded-lg text-xs font-medium text-gray-900 focus:ring-2 focus:ring-gray-900 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {changingDir ? t('settings.system.changingDirectory') : t('settings.system.changeDirectory')}
+            </button>
+            <button
+              onClick={handleOpenUserDataDir}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border-0 rounded-lg text-xs font-medium text-gray-900 focus:ring-2 focus:ring-gray-900 cursor-pointer transition-colors"
+            >
+              {t('settings.system.openDirectory')}
+            </button>
+          </div>
+        </div>
+
         {/* Open models directory */}
         <div className="flex items-center justify-between p-3 rounded-xl border border-gray-100 bg-white hover:bg-gray-50 transition-all duration-200">
           <div className="flex items-center min-w-0 flex-1">
@@ -466,12 +638,21 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
               <p className="text-xs text-amber-600 mt-0.5">{t('settings.system.modelsDirectoryDesc')}</p>
             </div>
           </div>
-          <button
-            onClick={handleOpenModelsDir}
-            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border-0 rounded-lg text-xs font-medium text-gray-900 focus:ring-2 focus:ring-gray-900 cursor-pointer transition-colors flex-shrink-0 ml-3"
-          >
-            {t('settings.system.openDirectory')}
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+            <button
+              onClick={handleChangeModelsDir}
+              disabled={changingDir}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border-0 rounded-lg text-xs font-medium text-gray-900 focus:ring-2 focus:ring-gray-900 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {changingDir ? t('settings.system.changingDirectory') : t('settings.system.changeDirectory')}
+            </button>
+            <button
+              onClick={handleOpenModelsDir}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border-0 rounded-lg text-xs font-medium text-gray-900 focus:ring-2 focus:ring-gray-900 cursor-pointer transition-colors"
+            >
+              {t('settings.system.openDirectory')}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -490,6 +671,36 @@ export default function SettingsSystem({ config, onSave }: SettingsSystemProps) 
           </div>
         </div>
       </div>
+
+      {/* 更改用户数据目录确认弹窗：取消 = 什么都不改 */}
+      <ConfirmModal
+        isOpen={pendingParentDir !== null}
+        title={t('settings.system.changeUserDataDirConfirmTitle')}
+        message={t('settings.system.changeUserDataDirConfirmDesc', {
+          path: pendingParentDir ? buildDataDirPreview(pendingParentDir) : '',
+        })}
+        confirmText={t('settings.system.changeUserDataDirRestartNow')}
+        thirdText={t('settings.system.changeUserDataDirRestartLater')}
+        cancelText={t('common.cancel')}
+        onConfirm={() => applyUserDataDirChange(true)}
+        onThird={() => applyUserDataDirChange(false)}
+        onCancel={() => setPendingParentDir(null)}
+      />
+
+      {/* 更改模型目录确认弹窗 */}
+      <ConfirmModal
+        isOpen={pendingModelsParentDir !== null}
+        title={t('settings.system.changeModelsDirConfirmTitle')}
+        message={t('settings.system.changeModelsDirConfirmDesc', {
+          path: pendingModelsParentDir ? buildSubdirPreview(pendingModelsParentDir, 'models') : '',
+        })}
+        confirmText={t('settings.system.changeUserDataDirRestartNow')}
+        thirdText={t('settings.system.changeUserDataDirRestartLater')}
+        cancelText={t('common.cancel')}
+        onConfirm={() => applyModelsDirChange(true)}
+        onThird={() => applyModelsDirChange(false)}
+        onCancel={() => setPendingModelsParentDir(null)}
+      />
     </div>
   );
 }
