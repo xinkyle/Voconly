@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{Menu, MenuItem, Submenu},
+    menu::{CheckMenuItem, Menu, MenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     webview::WebviewWindowBuilder,
     window::Monitor,
@@ -92,6 +92,8 @@ struct AppState {
     preview_window_visible: Mutex<bool>,
     // 独立的录音状态标志（区分 "已预加载VAD" 和 "正在录音"）
     is_recording: Mutex<bool>,
+    // 【由口语决定标点】托盘菜单勾选项引用，用于切换时同步勾选状态
+    spoken_punctuation_menu_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 /// Shortcut trigger event payload with skip_llm flag
@@ -1313,6 +1315,28 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
         .map_err(|e| format!("Failed to create show menu item: {}", e))?;
     let hide_item = MenuItem::with_id(&app, "hide", "隐藏窗口", true, None::<&str>)
         .map_err(|e| format!("Failed to create hide menu item: {}", e))?;
+    // 【由口语决定标点】勾选项：勾选=只输出用户口述的标点（同时跳过 AI 润色）
+    let spoken_punctuation_checked = app
+        .try_state::<AppServices>()
+        .and_then(|s| s.config.lock().ok().map(|c| c.spoken_punctuation))
+        .unwrap_or(false);
+    let spoken_punctuation_item = CheckMenuItem::with_id(
+        &app,
+        "toggle_spoken_punctuation",
+        "口语标点输入",
+        true,
+        spoken_punctuation_checked,
+        None::<&str>,
+    )
+    .map_err(|e| format!("Failed to create spoken punctuation menu item: {}", e))?;
+    // 保存勾选项引用，供切换时同步勾选状态
+    {
+        if let Some(s) = app.try_state::<AppState>() {
+            if let Ok(mut guard) = s.spoken_punctuation_menu_item.lock() {
+                *guard = Some(spoken_punctuation_item.clone());
+            }
+        }
+    }
     let quit_item = MenuItem::with_id(&app, "quit", "退出", true, None::<&str>)
         .map_err(|e| format!("Failed to create quit menu item: {}", e))?;
 
@@ -1329,11 +1353,28 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
         )
         .map_err(|e| format!("Failed to create scene submenu: {}", e))?;
 
-        Menu::with_items(&app, &[&show_item, &hide_item, &scene_submenu, &quit_item])
-            .map_err(|e| format!("Failed to create menu: {}", e))?
+        Menu::with_items(
+            &app,
+            &[
+                &show_item,
+                &hide_item,
+                &scene_submenu,
+                &spoken_punctuation_item,
+                &quit_item,
+            ],
+        )
+        .map_err(|e| format!("Failed to create menu: {}", e))?
     } else {
-        Menu::with_items(&app, &[&show_item, &hide_item, &quit_item])
-            .map_err(|e| format!("Failed to create menu: {}", e))?
+        Menu::with_items(
+            &app,
+            &[
+                &show_item,
+                &hide_item,
+                &spoken_punctuation_item,
+                &quit_item,
+            ],
+        )
+        .map_err(|e| format!("Failed to create menu: {}", e))?
     };
 
     // Update tray menu
@@ -1342,6 +1383,60 @@ async fn update_tray_menu(app: AppHandle, scenes: Vec<Scene>) -> Result<(), Stri
 
     info!("Tray menu updated successfully");
     Ok(())
+}
+
+/// 【由口语决定标点】同步托盘菜单勾选状态。
+/// 设置页保存配置后也会走到这里，避免托盘勾选与设置页开关不一致。
+pub(crate) fn sync_spoken_punctuation_menu_item(app: &AppHandle, enabled: bool) {
+    if let Some(s) = app.try_state::<AppState>() {
+        if let Ok(guard) = s.spoken_punctuation_menu_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_checked(enabled);
+            }
+        }
+    }
+}
+
+/// 【由口语决定标点】托盘菜单快捷开关：翻转 spoken_punctuation 并持久化。
+/// 与设置页共用同一份配置；切换后通知前端刷新，使接下来的转录立即按新设置处理。
+#[tauri::command]
+fn toggle_spoken_punctuation(app: AppHandle) -> Result<bool, String> {
+    let state = app.try_state::<AppServices>().ok_or("App state not found")?;
+
+    // 读取当前值并翻转
+    let enabled = {
+        let mut cfg = state
+            .config
+            .lock()
+            .map_err(|e| format!("Failed to lock config: {}", e))?;
+        cfg.spoken_punctuation = !cfg.spoken_punctuation;
+        cfg.spoken_punctuation
+    };
+    info!("[Tray] 口语标点输入: {}", enabled);
+
+    // 持久化到磁盘
+    {
+        let cfg_clone = state
+            .config
+            .lock()
+            .map_err(|e| format!("Failed to lock config: {}", e))?
+            .clone();
+        crate::config::save_config_internal(&cfg_clone, &state)?;
+    }
+
+    // 同步托盘勾选状态
+    sync_spoken_punctuation_menu_item(&app, enabled);
+
+    // 通知前端刷新配置（Rust 端已持久化，前端仅需同步内存状态）
+    let _ = app.emit("spoken-punctuation-changed", enabled);
+
+    Ok(enabled)
+}
+
+/// 【由口语决定标点】设置页保存配置后调用，把开关状态同步到托盘勾选项。
+#[tauri::command]
+fn sync_spoken_punctuation_menu(app: AppHandle, enabled: bool) {
+    sync_spoken_punctuation_menu_item(&app, enabled);
 }
 
 #[tauri::command]
@@ -2199,6 +2294,7 @@ fn main() {
             preview_text: Mutex::new(String::new()),
             preview_window_visible: Mutex::new(false),
             is_recording: Mutex::new(false),
+            spoken_punctuation_menu_item: Mutex::new(None),
         })
         .manage(app_services)
         .manage(performance_state)
@@ -2256,6 +2352,8 @@ fn main() {
             save_float_panel_position,
             reset_float_panel_position,
             update_tray_menu,
+            toggle_spoken_punctuation,
+            sync_spoken_punctuation_menu,
             enable_autostart,
             disable_autostart,
             is_autostart_enabled,
@@ -2531,11 +2629,46 @@ fn main() {
                 .expect("Failed to create settings menu item");
             let hide_item = MenuItem::with_id(app, "hide", "隐藏窗口", true, None::<&str>)
                 .expect("Failed to create hide menu item");
+            // 【由口语决定标点】勾选项：勾选=只输出用户口述的标点（同时跳过 AI 润色）
+            let spoken_punctuation_checked = app
+                .state::<AppServices>()
+                .config
+                .lock()
+                .map(|c| c.spoken_punctuation)
+                .unwrap_or(false);
+            debug!(
+                "[STARTUP] 托盘菜单「口语标点输入」勾选项: {}",
+                spoken_punctuation_checked
+            );
+            let spoken_punctuation_item = CheckMenuItem::with_id(
+                app,
+                "toggle_spoken_punctuation",
+                "口语标点输入",
+                true,
+                spoken_punctuation_checked,
+                None::<&str>,
+            )
+            .expect("Failed to create spoken punctuation menu item");
+            // 保存勾选项引用，供切换时同步勾选状态
+            app.state::<AppState>()
+                .spoken_punctuation_menu_item
+                .lock()
+                .map(|mut guard| *guard = Some(spoken_punctuation_item.clone()))
+                .ok();
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)
                 .expect("Failed to create quit menu item");
 
-            let menu = Menu::with_items(app, &[&show_item, &settings_item, &hide_item, &quit_item])
-                .expect("Failed to create tray menu");
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &settings_item,
+                    &hide_item,
+                    &spoken_punctuation_item,
+                    &quit_item,
+                ],
+            )
+            .expect("Failed to create tray menu");
 
             let app_handle = app.handle().clone();
 
@@ -2578,6 +2711,13 @@ fn main() {
                         "hide" => {
                             if let Some(window) = app.get_webview_window("main") {
                                 let _ = window.hide();
+                            }
+                        }
+                        "toggle_spoken_punctuation" => {
+                            // 【由口语决定标点】点击托盘勾选项：翻转设置并持久化
+                            info!("[Tray] 切换「口语标点输入」");
+                            if let Err(e) = toggle_spoken_punctuation(app.clone()) {
+                                error!("[Tray] 切换「口语标点输入」失败: {}", e);
                             }
                         }
                         "quit" => {

@@ -72,7 +72,9 @@
       "outputScript": "中文输出形式",
       "outputScriptDesc": "转录结果默认输出为简体中文，如需繁体中文可在此切换",
       "outputScriptZhCN": "简体中文",
-      "outputScriptZhTW": "繁体中文"
+      "outputScriptZhTW": "繁体中文",
+      "spokenPunctuation": "由口语决定标点输入",
+      "spokenPunctuationDesc": "仅对原始转录生效：只在你亲口说「逗号」「句号」等词时输入对应标点，其余标点与空格一律不产生；有 AI 润色介入时本项一概不生效"
     },
     "prompt": {
       "title": "场景提示词管理",
