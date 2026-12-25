@@ -72,7 +72,13 @@
       "outputScript": "中文输出形式",
       "outputScriptDesc": "转录结果默认输出为简体中文，如需繁体中文可在此切换",
       "outputScriptZhCN": "简体中文",
-      "outputScriptZhTW": "繁体中文"
+      "outputScriptZhTW": "繁体中文",
+      "rememberTargetWindow": "记住触发时的输入窗口",
+      "rememberTargetWindowDesc": "按快捷键时记住当前正在输入的软件，说完话后把文字送回该窗口（适合说话途中切换窗口）",
+      "focusAfterInput": "输入后的焦点位置",
+      "focusAfterInputDesc": "文字输入完成后，键盘焦点停留在哪里",
+      "focusAfterInputTarget": "留在目标窗口",
+      "focusAfterInputPrevious": "切回输入前的窗口"
     },
     "prompt": {
       "title": "场景提示词管理",

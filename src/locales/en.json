@@ -72,7 +72,13 @@
       "outputScript": "Chinese Output Script",
       "outputScriptDesc": "Transcription results output in Simplified Chinese by default, switch to Traditional Chinese if needed",
       "outputScriptZhCN": "Simplified Chinese",
-      "outputScriptZhTW": "Traditional Chinese"
+      "outputScriptZhTW": "Traditional Chinese",
+      "rememberTargetWindow": "Remember target window on trigger",
+      "rememberTargetWindowDesc": "Remember the app you were typing in when the hotkey is pressed, and send the text back there after dictation (useful if you switch windows while speaking)",
+      "focusAfterInput": "Focus after input",
+      "focusAfterInputDesc": "Where keyboard focus should stay after the text is inserted",
+      "focusAfterInputTarget": "Stay in target window",
+      "focusAfterInputPrevious": "Return to previous window"
     },
     "prompt": {
       "title": "Scene Prompt Management",
