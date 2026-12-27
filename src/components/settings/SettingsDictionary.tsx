@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { saveUserDictionary } from '../../services/dictionary';
+import { formatDictionaryWord, parseDictionaryWords, searchDictionary, type DictionaryWord } from '../../utils/dictionaryWords';
 import { createLogger } from '../../services/log';
 import { useToast } from '../ui/Toast';
 import type { AppConfig, UserDictionary } from '../../types';
@@ -16,7 +17,7 @@ const DEBOUNCE_DELAY = 1000;
 
 interface SettingsDictionaryProps {
   config: AppConfig;
-  onSave: (config: AppConfig) => void;
+  onSave: (config: AppConfig) => void | Promise<void>;
 }
 
 export default function SettingsDictionary({ config, onSave }: SettingsDictionaryProps) {
@@ -26,54 +27,65 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
   // 从 config.userDictionary 读取初始值
   const dictionary = config.userDictionary;
   const [enabled, setEnabled] = useState(dictionary?.enabled ?? false);
-  const [wordsText, setWordsText] = useState(() => {
-    if (!dictionary?.entries) return '';
-    const lines = dictionary.entries.map(e => {
-      if (e.aliases && e.aliases.length > 0) {
-        return `${e.word} (${e.aliases.join(', ')})`;
-      }
-      return e.word;
-    });
-    return lines.join('\n');
-  });
+  const [wordsText, setWordsText] = useState(() =>
+    dictionary?.entries?.map(formatDictionaryWord).join('\n') ?? ''
+  );
   const [error, setError] = useState<string | null>(null);
-
-  // 防抖保存定时器
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 初始化时从 config.userDictionary 读取（仅一次）
-  useEffect(() => {
-    const dict = config.userDictionary;
-    if (dict && dict.entries && dict.entries.length > 0) {
-      const lines = dict.entries.map(e => {
-        if (e.aliases && e.aliases.length > 0) {
-          return `${e.word} (${e.aliases.join(', ')})`;
-        }
-        return e.word;
-      });
-      setWordsText(lines.join('\n'));
-      setEnabled(dict.enabled);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // 空依赖数组，只在组件挂载时执行一次
+  const words = useMemo(
+    () => parseDictionaryWords(wordsText, dictionary?.entries),
+    [wordsText, dictionary?.entries],
+  );
+  const matches = searchDictionary(words, query);
+  const term = query.trim();
 
-  // 解析文本为词条数组，只按换行和逗号分隔（空格保留在词内）
-  const parseWordsText = (text: string): { word: string }[] => {
-    return text
-      .split(/[\n,]+/)  // 只按换行和逗号分隔
-      .map(word => word.trim())
-      .filter(word => word.length > 0)
-      .map(word => ({ word }));
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!searchRef.current || event.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        searchRef.current.focus();
+        searchRef.current.select();
+      } else if (event.key === 'Escape') {
+        setQuery('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const selectWord = ({ start, text }: DictionaryWord) => {
+    const field = textareaRef.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(start, start + text.length);
+
+    // WebView 选中后不一定滚动。用同宽的副本测量自动换行后的实际位置。
+    const measure = field.cloneNode() as HTMLTextAreaElement;
+    Object.assign(measure.style, {
+      position: 'absolute', visibility: 'hidden', height: '0', width: `${field.offsetWidth}px`,
+    });
+    measure.value = field.value.slice(0, start + text.length);
+    field.after(measure);
+    field.scrollTop = measure.scrollHeight - field.clientHeight / 2;
+    measure.remove();
+    field.scrollIntoView({ block: 'nearest' });
   };
 
   // 保存词典配置
   const saveDictionary = useCallback(async (newEnabled: boolean, newWordsText: string) => {
     try {
-      const entries = parseWordsText(newWordsText);
+      // 立即添加或切换开关时，取消尚未执行的旧文本保存。
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      const entries = parseDictionaryWords(newWordsText, dictionary?.entries).map(w => w.entry);
 
       // 静默去重（忽略大小写）
       const seen = new Set<string>();
-      const deduped: { word: string }[] = [];
+      const deduped: UserDictionary['entries'] = [];
       for (const entry of entries) {
         const lower = entry.word.toLowerCase();
         if (!seen.has(lower)) {
@@ -83,7 +95,7 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
       }
 
       const removedCount = entries.length - deduped.length;
-      const dedupedText = deduped.map(e => e.word).join('\n');
+      const dedupedText = deduped.map(formatDictionaryWord).join('\n');
 
       // 更新显示文本为去重后的版本，避免重复触发
       if (removedCount > 0) {
@@ -97,7 +109,7 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
       const newDictionary: UserDictionary = {
         enabled: newEnabled,
         entries: deduped,
-        threshold: DEFAULT_THRESHOLD,
+        threshold: dictionary?.threshold ?? DEFAULT_THRESHOLD,
         rawText: dedupedText,
       };
 
@@ -106,12 +118,21 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
 
       // 更新 config
       const newConfig = { ...config, userDictionary: newDictionary };
-      onSave(newConfig);
+      await onSave(newConfig);
+      setError(null);
     } catch (err) {
       log.error(`Failed to save dictionary: ${err}`);
       setError(t('dictionary.saveError'));
     }
-  }, [config, onSave, t, showToast]);
+  }, [config, dictionary, onSave, t, showToast]);
+
+  const addWord = () => {
+    const current = wordsText.trimEnd();
+    const next = current ? `${current}\n${term}` : term;
+    setWordsText(next);
+    setQuery('');
+    void saveDictionary(enabled, next);
+  };
 
   // 编辑后更新本地状态并保存（带防抖）
   const handleWordsChange = (value: string) => {
@@ -146,6 +167,7 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
   const handleToggleEnabled = async () => {
     const newEnabled = !enabled;
     setEnabled(newEnabled);
+    setQuery('');
     await saveDictionary(newEnabled, wordsText);
     showToast({
       type: 'success',
@@ -208,7 +230,7 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
 
         {/* Words textarea */}
         <div className="p-3 rounded-xl border border-gray-100 bg-white hover:bg-gray-50 transition-all duration-200">
-          <div className="flex items-center mb-3">
+          <div className="flex flex-wrap items-center gap-y-2 mb-3">
             <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center mr-3">
               <svg className={`w-4 h-4 ${enabled ? 'text-gray-900' : 'text-gray-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
@@ -218,8 +240,56 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
               <p className="font-semibold text-sm text-gray-900">{t('dictionary.wordList')}</p>
               <p className="text-xs text-gray-500">{t('dictionary.wordListDesc')}</p>
             </div>
+            {enabled && (
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === 'Enter' && matches.length) {
+                    e.preventDefault();
+                    selectWord(matches[0]);
+                  }
+                }}
+                aria-label={t('dictionary.search')}
+                placeholder={t('dictionary.search')}
+                className="ml-auto w-36 px-3 py-1.5 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-gray-700"
+              />
+            )}
           </div>
+          {enabled && term && (
+            <div className="mb-3 text-sm">
+              <p role="status" className="text-xs text-gray-500">
+                {t('dictionary.matchCount', { count: matches.length })}
+              </p>
+              <div className="mt-1 max-h-28 overflow-y-auto">
+                {matches.map(match => (
+                  <button
+                    key={match.start}
+                    type="button"
+                    onClick={() => selectWord(match)}
+                    className="block w-full px-2 py-1 text-left break-all rounded-md text-gray-900 hover:bg-gray-100 focus-visible:bg-gray-100"
+                  >
+                    {match.text}
+                  </button>
+                ))}
+                {matches.length === 0 && !term.includes(',') && (
+                  <button
+                    type="button"
+                    onClick={addWord}
+                    className="px-2 py-1 text-left text-gray-900 font-medium rounded-md hover:bg-gray-100"
+                  >
+                    {t('dictionary.addWord')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <textarea
+            ref={textareaRef}
+            aria-label={t('dictionary.wordList')}
             value={wordsText}
             onChange={(e) => handleWordsChange(e.target.value)}
             disabled={!enabled}
@@ -233,7 +303,7 @@ export default function SettingsDictionary({ config, onSave }: SettingsDictionar
           />
           {enabled && (
             <p className="mt-2 text-xs text-gray-500">
-              {t('dictionary.totalWords', { count: parseWordsText(wordsText).length })}
+              {t('dictionary.totalWords', { count: words.length })}
             </p>
           )}
         </div>
